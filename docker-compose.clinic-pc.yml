@@ -1,0 +1,35 @@
+# Optional R0-hosting setup for running Moka on a clinic's existing always-on PC.
+# Keeps the Postgres database physically inside the clinic in South Africa and
+# publishes webhooks safely via an outbound-only free Cloudflare Tunnel
+# (no open router ports required).
+#
+# Usage on the clinic PC (once Docker Desktop / Docker Engine is installed):
+#   1. Copy .env.example to .env.local and set POSTGRES_PASSWORD & CLOUDFLARE_TUNNEL_TOKEN
+#   2. docker compose -f docker-compose.clinic-pc.yml up -d
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: moka
+      POSTGRES_USER: moka
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-locally}
+      TZ: Africa/Johannesburg
+    volumes:
+      - moka_pg_data:/var/lib/postgresql/data
+      - ./supabase/migrations/0001_phase1_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    profiles:
+      - tunnel
+
+volumes:
+  moka_pg_data:
