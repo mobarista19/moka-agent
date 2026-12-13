@@ -14,6 +14,7 @@
 
 import { randomUUID } from "node:crypto";
 import { rangesOverlap } from "../booking";
+import { sanitisePmsPortalUrl } from "../pms/adapter";
 import { sanitizeAuditMetadata } from "../safety";
 import { addDaysSast, parseBusinessHours, sastDateOf, sastToUtc } from "../timezone";
 import type {
@@ -23,23 +24,34 @@ import type {
   CallbackRequestRow,
   CallbackStatus,
   CallLogRow,
+  CashReceiptRow,
+  ClinicalNoteRow,
   ClinicRow,
   DeliveryStatus,
+  GuardianRow,
   Json,
+  PatientRow,
   ServiceTypeRow,
   UrgencyFlag,
+  WalkInQueueRow,
+  WalkInStatus,
   WhatsAppMessageRow,
 } from "../supabase/types";
 import {
   type AuditEventInput,
   type CreateAppointmentInput,
   type CreateCallbackInput,
+  type CreateCashReceiptInput,
+  type CreateClinicalNoteInput,
+  type CreateWalkInInput,
   type CreateWhatsAppMessageInput,
   type MokaRepository,
+  type PatientWithGuardians,
   RepoError,
   type UpdateCallbackInput,
   type UpdateClinicSettingsInput,
   type UpsertCallLogInput,
+  type UpsertPatientInput,
 } from "./types";
 
 export const SANDBOX_CLINIC_IDS = {
@@ -88,7 +100,12 @@ export class DemoMemoryRepository implements MokaRepository {
 
   private clinics = new Map<string, ClinicRow>();
   private serviceTypes = new Map<string, ServiceTypeRow>();
+  private patients = new Map<string, PatientRow>();
+  private guardians = new Map<string, GuardianRow>();
   private appointments = new Map<string, AppointmentRow>();
+  private walkIns = new Map<string, WalkInQueueRow>();
+  private cashReceipts = new Map<string, CashReceiptRow>();
+  private clinicalNotes = new Map<string, ClinicalNoteRow>();
   private callLogs = new Map<string, CallLogRow>();
   private callbacks = new Map<string, CallbackRequestRow>();
   private whatsappMessages = new Map<string, WhatsAppMessageRow>();
@@ -101,7 +118,12 @@ export class DemoMemoryRepository implements MokaRepository {
   reset(): void {
     this.clinics.clear();
     this.serviceTypes.clear();
+    this.patients.clear();
+    this.guardians.clear();
     this.appointments.clear();
+    this.walkIns.clear();
+    this.cashReceipts.clear();
+    this.clinicalNotes.clear();
     this.callLogs.clear();
     this.callbacks.clear();
     this.whatsappMessages.clear();
@@ -136,6 +158,9 @@ export class DemoMemoryRepository implements MokaRepository {
         "Sandbox wording: Sandton Smile Dental is closed right now and no dentist is on call tonight. For emergencies dial 10177, 112, or 082 911. For routine visits I can book you in for our next open day.",
       default_callback_sla_minutes: 60,
       escalation_contact_phone: "+27110000901",
+      pms_name: "VeriClaim",
+      pms_portal_url: "https://www.vericlaim.co.za",
+      default_consult_fee_zar: 650,
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -162,6 +187,9 @@ export class DemoMemoryRepository implements MokaRepository {
         "Sandbox wording: Soweto Family GP is closed right now and no doctor is on call tonight. For medical emergencies dial 10177, 112, or 082 911. For routine visits I can book your slot for tomorrow morning.",
       default_callback_sla_minutes: 45,
       escalation_contact_phone: "+27110000902",
+      pms_name: "VeriClaim",
+      pms_portal_url: "https://www.vericlaim.co.za",
+      default_consult_fee_zar: 550,
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -229,6 +257,9 @@ export class DemoMemoryRepository implements MokaRepository {
       ends_at: dentalApptEnd.toISOString(),
       status: "confirmed",
       source: "voice_ai",
+      payment_type: "medical_aid",
+      medical_aid_scheme: "Discovery Health",
+      reminder_sent_at: null,
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -248,12 +279,105 @@ export class DemoMemoryRepository implements MokaRepository {
       ends_at: gpApptEnd.toISOString(),
       status: "confirmed",
       source: "web_booking",
+      payment_type: "cash",
+      medical_aid_scheme: null,
+      reminder_sent_at: null,
       created_at: nowIso,
       updated_at: nowIso,
     };
 
     this.appointments.set(dentalAppt.id, dentalAppt);
     this.appointments.set(gpAppt.id, gpAppt);
+
+    // Seed sample paperless patient profiles (with guardian/dependant example)
+    const gpPatient1: PatientRow = {
+      id: "22222222-eeee-4222-8222-222222222201",
+      clinic_id: gp.id,
+      full_name: "Lerato Dlamini (Sandbox)",
+      phone_e164: "+27110002001",
+      preferred_language: "tn",
+      payment_type: "cash",
+      medical_aid_scheme: null,
+      admin_notes: "Prefers morning slots; cash / card patient",
+      whatsapp_opt_in: true,
+      whatsapp_opt_in_at: nowIso,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    const gpChildPatient: PatientRow = {
+      id: "22222222-eeee-4222-8222-222222222202",
+      clinic_id: gp.id,
+      full_name: "Junior Molefe (Sandbox Minor)",
+      phone_e164: "+27110002002",
+      preferred_language: "en",
+      payment_type: "medical_aid",
+      medical_aid_scheme: "GEMS",
+      admin_notes: "Minor dependant — verify parent authority before disclosing info",
+      whatsapp_opt_in: true,
+      whatsapp_opt_in_at: nowIso,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    const gpGuardian: GuardianRow = {
+      id: "22222222-ffff-4222-8222-222222222201",
+      clinic_id: gp.id,
+      patient_id: gpChildPatient.id,
+      guardian_name: "Kabelo Molefe (Sandbox Parent)",
+      phone_e164: "+27110002002",
+      relationship: "Parent / Main Member",
+      authority_verified_by_staff: true,
+      verified_at: nowIso,
+      created_at: nowIso,
+    };
+    const dentalPatient1: PatientRow = {
+      id: "11111111-eeee-4111-8111-111111111101",
+      clinic_id: dental.id,
+      full_name: "Thabo Mokoena (Sandbox)",
+      phone_e164: "+27110001001",
+      preferred_language: "en",
+      payment_type: "medical_aid",
+      medical_aid_scheme: "Discovery Health",
+      admin_notes: "Confirm network benefit in VeriClaim at check-in",
+      whatsapp_opt_in: true,
+      whatsapp_opt_in_at: nowIso,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    this.patients.set(gpPatient1.id, gpPatient1);
+    this.patients.set(gpChildPatient.id, gpChildPatient);
+    this.patients.set(dentalPatient1.id, dentalPatient1);
+    this.guardians.set(gpGuardian.id, gpGuardian);
+
+    // Seed sample walk-in for the GP practice
+    const gpWalkIn: WalkInQueueRow = {
+      id: "22222222-aaaa-4222-8222-222222222211",
+      clinic_id: gp.id,
+      patient_id: gpPatient1.id,
+      patient_name: "Boitumelo Sithole (Sandbox Walk-in)",
+      patient_phone_e164: "+27110002009",
+      payment_type: "cash",
+      medical_aid_scheme: null,
+      priority: "priority_child_elderly",
+      status: "waiting",
+      checked_in_at: nowIso,
+      called_at: null,
+      completed_at: null,
+      created_at: nowIso,
+    };
+    this.walkIns.set(gpWalkIn.id, gpWalkIn);
+
+    // Seed one clearly fictional sandbox clinical note (clinician-only data)
+    const gpNote: ClinicalNoteRow = {
+      id: "22222222-bbbb-4222-8222-222222222201",
+      clinic_id: gp.id,
+      patient_id: gpPatient1.id,
+      author_member_id: null,
+      author_name: "Dr Sandbox (Fictional Clinician)",
+      visit_summary: "SANDBOX ONLY — fictional visit note: routine check-up, no real patient data.",
+      follow_up_plan: "SANDBOX ONLY — fictional follow-up: review in 4 weeks.",
+      created_at: nowIso,
+    };
+    this.clinicalNotes.set(gpNote.id, gpNote);
 
     // Seed sample callback tickets (including an overdue ticket to demo SLA escalation!)
     const pastDue = new Date(now.getTime() - 20 * 60_000).toISOString();
@@ -271,6 +395,8 @@ export class DemoMemoryRepository implements MokaRepository {
       caller_phone_e164: "+27110001002",
       preferred_window: "Tomorrow afternoon after 14:00",
       preferred_language: "en",
+      payment_type: "medical_aid",
+      medical_aid_scheme: "Bonitas",
       is_after_hours: false,
       urgency_flag: "routine",
       status: "new",
@@ -294,6 +420,8 @@ export class DemoMemoryRepository implements MokaRepository {
       caller_phone_e164: "+27110002002",
       preferred_window: "Morning callback (Setswana / English)",
       preferred_language: "tn",
+      payment_type: "medical_aid",
+      medical_aid_scheme: "GEMS",
       is_after_hours: true,
       urgency_flag: "medication_staff_only",
       status: "new",
@@ -422,6 +550,9 @@ export class DemoMemoryRepository implements MokaRepository {
       ends_at: end.toISOString(),
       status: "confirmed",
       source: input.source,
+      payment_type: input.paymentType ?? "unknown",
+      medical_aid_scheme: input.medicalAidScheme ?? null,
+      reminder_sent_at: null,
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -443,6 +574,216 @@ export class DemoMemoryRepository implements MokaRepository {
     };
     this.appointments.set(appointmentId, updated);
     return updated;
+  }
+
+  async markAppointmentReminderSent(
+    clinicId: string,
+    appointmentId: string,
+    sentAtIso: string,
+  ): Promise<AppointmentRow | null> {
+    const existing = this.appointments.get(appointmentId);
+    if (!existing || existing.clinic_id !== clinicId) return null;
+    const updated: AppointmentRow = {
+      ...existing,
+      reminder_sent_at: sentAtIso,
+      updated_at: sentAtIso,
+    };
+    this.appointments.set(appointmentId, updated);
+    return updated;
+  }
+
+  async listPatients(clinicId: string, query?: string): Promise<PatientWithGuardians[]> {
+    const q = query?.trim().toLowerCase() ?? "";
+    const rows = [...this.patients.values()]
+      .filter((p) => {
+        if (p.clinic_id !== clinicId) return false;
+        if (!q) return true;
+        return (
+          p.full_name.toLowerCase().includes(q) ||
+          p.phone_e164.toLowerCase().includes(q) ||
+          (p.medical_aid_scheme ?? "").toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.full_name.localeCompare(b.full_name));
+
+    return rows.map((p) => ({
+      ...p,
+      guardians: [...this.guardians.values()].filter(
+        (g) => g.clinic_id === clinicId && g.patient_id === p.id,
+      ),
+    }));
+  }
+
+  async upsertPatient(input: UpsertPatientInput): Promise<PatientWithGuardians> {
+    const nowIso = new Date().toISOString();
+    let existing: PatientRow | undefined;
+    for (const p of this.patients.values()) {
+      if (p.clinic_id === input.clinicId && p.phone_e164 === input.phoneE164) {
+        existing = p;
+        break;
+      }
+    }
+
+    const row: PatientRow = existing
+      ? {
+          ...existing,
+          full_name: input.fullName,
+          preferred_language: input.preferredLanguage ?? existing.preferred_language,
+          payment_type: input.paymentType ?? existing.payment_type,
+          medical_aid_scheme:
+            input.medicalAidScheme !== undefined ? input.medicalAidScheme : existing.medical_aid_scheme,
+          admin_notes: input.adminNotes !== undefined ? input.adminNotes : existing.admin_notes,
+          whatsapp_opt_in: input.whatsappOptIn ?? existing.whatsapp_opt_in,
+          whatsapp_opt_in_at: input.whatsappOptIn ? (existing.whatsapp_opt_in_at ?? nowIso) : existing.whatsapp_opt_in_at,
+          updated_at: nowIso,
+        }
+      : {
+          id: randomUUID(),
+          clinic_id: input.clinicId,
+          full_name: input.fullName,
+          phone_e164: input.phoneE164,
+          preferred_language: input.preferredLanguage ?? "en",
+          payment_type: input.paymentType ?? "unknown",
+          medical_aid_scheme: input.medicalAidScheme ?? null,
+          admin_notes: input.adminNotes ?? null,
+          whatsapp_opt_in: input.whatsappOptIn ?? false,
+          whatsapp_opt_in_at: input.whatsappOptIn ? nowIso : null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+    this.patients.set(row.id, row);
+
+    if (input.guardianName?.trim() && input.guardianPhoneE164?.trim()) {
+      const g: GuardianRow = {
+        id: randomUUID(),
+        clinic_id: input.clinicId,
+        patient_id: row.id,
+        guardian_name: input.guardianName.trim(),
+        phone_e164: input.guardianPhoneE164.trim(),
+        relationship: input.guardianRelationship?.trim() || "Parent / Guardian",
+        authority_verified_by_staff: false,
+        verified_at: null,
+        created_at: nowIso,
+      };
+      this.guardians.set(g.id, g);
+    }
+
+    return {
+      ...row,
+      guardians: [...this.guardians.values()].filter(
+        (g) => g.clinic_id === input.clinicId && g.patient_id === row.id,
+      ),
+    };
+  }
+
+  async listWalkIns(clinicId: string): Promise<WalkInQueueRow[]> {
+    const priorityRank = { urgent_triage: 0, priority_child_elderly: 1, standard: 2 } as const;
+    return [...this.walkIns.values()]
+      .filter((w) => w.clinic_id === clinicId)
+      .sort((a, b) => {
+        if (a.status === "waiting" && b.status !== "waiting") return -1;
+        if (a.status !== "waiting" && b.status === "waiting") return 1;
+        const pDiff = priorityRank[a.priority] - priorityRank[b.priority];
+        if (pDiff !== 0) return pDiff;
+        return Date.parse(a.checked_in_at) - Date.parse(b.checked_in_at);
+      });
+  }
+
+  async createWalkIn(input: CreateWalkInInput): Promise<WalkInQueueRow> {
+    const nowIso = new Date().toISOString();
+    const row: WalkInQueueRow = {
+      id: randomUUID(),
+      clinic_id: input.clinicId,
+      patient_id: null,
+      patient_name: input.patientName,
+      patient_phone_e164: input.patientPhoneE164,
+      payment_type: input.paymentType ?? "unknown",
+      medical_aid_scheme: input.medicalAidScheme ?? null,
+      priority: input.priority ?? "standard",
+      status: "waiting",
+      checked_in_at: nowIso,
+      called_at: null,
+      completed_at: null,
+      created_at: nowIso,
+    };
+    this.walkIns.set(row.id, row);
+    return row;
+  }
+
+  async updateWalkInStatus(
+    clinicId: string,
+    walkInId: string,
+    status: WalkInStatus,
+  ): Promise<WalkInQueueRow | null> {
+    const existing = this.walkIns.get(walkInId);
+    if (!existing || existing.clinic_id !== clinicId) return null;
+    const nowIso = new Date().toISOString();
+    const updated: WalkInQueueRow = {
+      ...existing,
+      status,
+      called_at: status === "in_consult" ? (existing.called_at ?? nowIso) : existing.called_at,
+      completed_at: status === "done" || status === "left" ? (existing.completed_at ?? nowIso) : existing.completed_at,
+    };
+    this.walkIns.set(walkInId, updated);
+    return updated;
+  }
+
+  async listCashReceipts(clinicId: string, limit = 50): Promise<CashReceiptRow[]> {
+    return [...this.cashReceipts.values()]
+      .filter((r) => r.clinic_id === clinicId)
+      .sort((a, b) => Date.parse(b.issued_at) - Date.parse(a.issued_at))
+      .slice(0, limit);
+  }
+
+  async createCashReceipt(input: CreateCashReceiptInput): Promise<CashReceiptRow> {
+    if (!Number.isFinite(input.amountZar) || input.amountZar < 0) {
+      throw new RepoError("Receipt amount must be non-negative", "23514");
+    }
+    const nowIso = new Date().toISOString();
+    const num = `MOKA-${nowIso.slice(0, 10).replace(/-/g, "")}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const row: CashReceiptRow = {
+      id: randomUUID(),
+      clinic_id: input.clinicId,
+      appointment_id: input.appointmentId ?? null,
+      walk_in_id: input.walkInId ?? null,
+      patient_name: input.patientName,
+      patient_phone_e164: input.patientPhoneE164 ?? null,
+      description: input.description,
+      amount_zar: Math.round(input.amountZar * 100) / 100,
+      payment_method: input.paymentMethod,
+      receipt_number: num,
+      issued_by_member_id: input.issuedByMemberId ?? null,
+      issued_at: nowIso,
+    };
+    this.cashReceipts.set(row.id, row);
+    return row;
+  }
+
+  async listClinicalNotes(clinicId: string, patientId: string): Promise<ClinicalNoteRow[]> {
+    const patient = this.patients.get(patientId);
+    if (!patient || patient.clinic_id !== clinicId) return [];
+    return [...this.clinicalNotes.values()]
+      .filter((n) => n.clinic_id === clinicId && n.patient_id === patientId)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  }
+
+  async createClinicalNote(input: CreateClinicalNoteInput): Promise<ClinicalNoteRow> {
+    const patient = this.patients.get(input.patientId);
+    if (!patient || patient.clinic_id !== input.clinicId) {
+      throw new RepoError("Patient not found for this clinic", "404");
+    }
+    const row: ClinicalNoteRow = {
+      id: randomUUID(),
+      clinic_id: input.clinicId,
+      patient_id: input.patientId,
+      author_member_id: input.authorMemberId ?? null,
+      author_name: input.authorName,
+      visit_summary: input.visitSummary,
+      follow_up_plan: input.followUpPlan ?? null,
+      created_at: new Date().toISOString(),
+    };
+    this.clinicalNotes.set(row.id, row);
+    return row;
   }
 
   async upsertCallLog(input: UpsertCallLogInput): Promise<CallLogRow> {
@@ -541,6 +882,8 @@ export class DemoMemoryRepository implements MokaRepository {
       caller_phone_e164: input.callerPhoneE164,
       preferred_window: input.preferredWindow,
       preferred_language: input.preferredLanguage ?? "en",
+      payment_type: input.paymentType ?? "unknown",
+      medical_aid_scheme: input.medicalAidScheme ?? null,
       is_after_hours: input.isAfterHours,
       urgency_flag: input.urgencyFlag,
       status: "new",
@@ -654,6 +997,11 @@ export class DemoMemoryRepository implements MokaRepository {
       after_hours_script_text:
         patch.afterHoursScriptText !== undefined ? patch.afterHoursScriptText : existing.after_hours_script_text,
       business_hours_json: patch.businessHoursJson ?? existing.business_hours_json,
+      pms_name: patch.pmsName !== undefined ? patch.pmsName : existing.pms_name,
+      pms_portal_url:
+        patch.pmsPortalUrl !== undefined ? sanitisePmsPortalUrl(patch.pmsPortalUrl) : existing.pms_portal_url,
+      default_consult_fee_zar:
+        patch.defaultConsultFeeZar !== undefined ? patch.defaultConsultFeeZar : existing.default_consult_fee_zar,
       updated_at: new Date().toISOString(),
     };
     this.clinics.set(clinicId, updated);
