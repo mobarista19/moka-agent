@@ -1,16 +1,25 @@
-import type { Metadata } from "next";
 import "./globals.css";
-
-export const metadata: Metadata = {
-  title: "Moka Agent - Sandbox Foundation",
-  description: "Week 1 sandbox foundation. Fictional data only. Not approved for live patient data.",
+import { AppearanceProvider } from "@/components/shell";
+export const metadata = {
+  title: "Moka Agent | Reception sandbox",
+  description:
+    "Fictional clinic data only. Not approved for live patient data.",
   robots: { index: false, follow: false },
 };
-
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+const theme = `(()=>{let m='system';try{m=localStorage.getItem('moka.mode')||m}catch{}const r=document.documentElement;r.dataset.mode=m;r.classList.toggle('dark',m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))})()`;
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
-    <html lang="en">
-      <body className="bg-slate-50 text-slate-900 antialiased">{children}</body>
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: theme }} />
+      </head>
+      <body>
+        <AppearanceProvider>{children}</AppearanceProvider>
+      </body>
     </html>
   );
 }

@@ -1,5 +1,15 @@
 "use client";
+import {
+  Input,
+  Select,
+  Toggle,
+  Button,
+  PaymentPicker,
+  StatusBadge,
+  BrailleSpinner,
+} from "@/components/ui";
 
+import { TopBar, Breadcrumb, ThemeToggle } from "@/components/shell";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -56,8 +66,12 @@ export default function PublicBookingPage() {
   const [preferredWindow, setPreferredWindow] = useState("");
   const [note, setNote] = useState("");
   const [whatsappOptIn, setWhatsappOptIn] = useState(true);
-  const [paymentType, setPaymentType] = useState<"cash" | "medical_aid">("cash");
-  const [medicalAidScheme, setMedicalAidScheme] = useState<string>(SA_MEDICAL_AID_SCHEMES[0]);
+  const [paymentType, setPaymentType] = useState<"cash" | "medical_aid">(
+    "cash",
+  );
+  const [medicalAidScheme, setMedicalAidScheme] = useState<string>(
+    SA_MEDICAL_AID_SCHEMES[0],
+  );
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,8 +82,12 @@ export default function PublicBookingPage() {
       setLoading(true);
       setError(null);
       try {
-        const qs = serviceId ? `?serviceTypeId=${encodeURIComponent(serviceId)}` : "";
-        const res = await fetch(`/api/public/${encodeURIComponent(slug)}/availability${qs}`);
+        const qs = serviceId
+          ? `?serviceTypeId=${encodeURIComponent(serviceId)}`
+          : "";
+        const res = await fetch(
+          `/api/public/${encodeURIComponent(slug)}/availability${qs}`,
+        );
         if (!res.ok) {
           setError("Could not load this clinic's availability.");
           setLoading(false);
@@ -92,6 +110,13 @@ export default function PublicBookingPage() {
     void loadAvailability();
   }, [loadAvailability]);
 
+  useEffect(() => {
+    if (error || result)
+      document
+        .getElementById("booking-feedback")
+        ?.scrollIntoView({ block: "center" });
+  }, [error, result]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
@@ -106,11 +131,15 @@ export default function PublicBookingPage() {
           serviceTypeId: selectedServiceId || undefined,
           patientName,
           patientPhoneE164: patientPhone,
-          startsAtIso: data?.clinic.bookingMode === "direct_booking" ? selectedSlot || undefined : undefined,
+          startsAtIso:
+            data?.clinic.bookingMode === "direct_booking"
+              ? selectedSlot || undefined
+              : undefined,
           preferredWindow: preferredWindow || undefined,
           whatsappOptIn,
           paymentType,
-          medicalAidScheme: paymentType === "medical_aid" ? medicalAidScheme : null,
+          medicalAidScheme:
+            paymentType === "medical_aid" ? medicalAidScheme : null,
           note: note || undefined,
         }),
       });
@@ -131,267 +160,211 @@ export default function PublicBookingPage() {
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
-      <div className="mb-4 flex items-center justify-between text-sm">
-        <Link href="/" className="text-slate-600 hover:text-slate-900">
-          ← Back to Sandbox Home
-        </Link>
-        <Link href="/dashboard" className="font-medium text-blue-700 hover:underline">
-          View in Reception Dashboard →
-        </Link>
-      </div>
+    <>
+      <TopBar>
+        <Breadcrumb
+          root="Sandbox"
+          title={data?.clinic.name.replace(" (Sandbox)", "") ?? "Booking"}
+        />
+        <Link href="/dashboard">Dashboard</Link>
+        <ThemeToggle />
+      </TopBar>
+      <main className="booking max-w-2xl mx-auto p-6">
+        <div role="alert" className="notice danger">
+          {" "}
+          <strong>Medical emergency?</strong> Do not use this online form. Hang
+          up and dial <strong>10177</strong>, <strong>112</strong>, or{" "}
+          <strong>Netcare 911 (082 911)</strong> immediately.
+        </div>
 
-      <div className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-        <strong>Medical emergency?</strong> Do not use this online form. Hang up and dial{" "}
-        <strong>10177</strong>, <strong>112</strong>, or <strong>Netcare 911 (082 911)</strong> immediately.
-      </div>
-
-      {loading && <p className="text-sm text-slate-600">Loading clinic availability (Johannesburg time)…</p>}
-      {error && (
-        <div className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</div>
-      )}
-
-      {data && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-4">
-            <div>
-              <h1 className="text-2xl font-semibold">{data.clinic.name}</h1>
-              <p className="mt-1 text-sm text-slate-600">
-                {data.clinic.city ?? "South Africa"} · All times shown in{" "}
-                <strong>{data.clinic.timezone}</strong>
-              </p>
-            </div>
-            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">
-              {data.clinic.bookingMode === "direct_booking" ? "Live Instant Booking" : "Callback Request Queue"}
-            </span>
+        <div id="booking-feedback" />
+        {loading && <BrailleSpinner />}
+        {error && (
+          <div className="notice danger" role="alert">
+            {error}
           </div>
-
-          {data.afterHoursNotice && (
-            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-              {data.afterHoursNotice}
-            </div>
-          )}
-
-          {result && (
-            <div
-              className={`mt-5 rounded-lg border p-4 text-sm ${
-                result.booked
-                  ? "border-emerald-300 bg-emerald-50 text-emerald-950"
-                  : result.action === "emergency_referred"
-                    ? "border-red-400 bg-red-50 text-red-950"
-                    : "border-amber-300 bg-amber-50 text-amber-950"
-              }`}
-            >
-              <p className="font-semibold">{result.message}</p>
-              {result.alternatives && result.alternatives.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {result.alternatives.map((alt) => (
-                    <button
-                      key={alt.startsAt}
-                      type="button"
-                      onClick={() => {
-                        setSelectedSlot(alt.startsAt);
-                        setResult(null);
-                      }}
-                      className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
-                    >
-                      Pick {alt.labelSast}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="mt-6 space-y-5">
-            {data.services.length > 0 && (
+        )}
+        {data && (
+          <div>
+            <div className="line my-5">
+              {" "}
               <div>
-                <label htmlFor="service" className="block text-sm font-medium text-slate-700">
-                  1. Visit type
-                </label>
-                <select
-                  id="service"
-                  value={selectedServiceId}
-                  onChange={(e) => {
-                    setSelectedServiceId(e.target.value);
-                    void loadAvailability(e.target.value);
-                  }}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  {data.services.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.durationMinutes} min)
-                    </option>
-                  ))}
-                </select>
+                <h1>{data.clinic.name}</h1>
+                <p>
+                  {data.clinic.city ?? "South Africa"} · All times shown in{" "}
+                  <strong>{data.clinic.timezone}</strong>
+                </p>
               </div>
+              <StatusBadge>
+                {" "}
+                {data.clinic.bookingMode === "direct_booking"
+                  ? "Live Instant Booking"
+                  : "Callback Request Queue"}
+              </StatusBadge>
+            </div>
+            {data.afterHoursNotice && (
+              <div className="notice warning">{data.afterHoursNotice}</div>
             )}
-
-            {data.clinic.bookingMode === "direct_booking" ? (
-              <div>
-                <span className="block text-sm font-medium text-slate-700">
-                  2. Choose an open time (Johannesburg time)
-                </span>
-                {data.slots.length === 0 ? (
-                  <p className="mt-2 text-sm text-slate-500">
-                    No open slots right now — submitting will log a callback request for reception.
-                  </p>
-                ) : (
-                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {data.slots.slice(0, 12).map((slot) => {
-                      const active = selectedSlot === slot.startsAt;
-                      return (
-                        <button
-                          key={slot.startsAt}
-                          type="button"
-                          onClick={() => setSelectedSlot(slot.startsAt)}
-                          className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition ${
-                            active
-                              ? "border-slate-900 bg-slate-900 text-white"
-                              : "border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-400"
-                          }`}
-                        >
-                          {slot.labelSast}
-                        </button>
-                      );
-                    })}
+            {result && (
+              <div
+                role="status"
+                className={
+                  "notice " +
+                  (result.booked
+                    ? "success"
+                    : result.action === "emergency_referred"
+                      ? "danger"
+                      : "warning")
+                }
+              >
+                {" "}
+                <p>{result.message}</p>
+                {result.alternatives && result.alternatives.length > 0 && (
+                  <div>
+                    {result.alternatives.map((alt) => (
+                      <button
+                        key={alt.startsAt}
+                        type="button"
+                        onClick={() => {
+                          setSelectedSlot(alt.startsAt);
+                          setResult(null);
+                        }}
+                      >
+                        Pick {alt.labelSast}
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
-            ) : (
-              <div>
-                <label htmlFor="window" className="block text-sm font-medium text-slate-700">
-                  2. Preferred day / time window
-                </label>
-                <input
-                  id="window"
-                  type="text"
-                  value={preferredWindow}
-                  onChange={(e) => setPreferredWindow(e.target.value)}
-                  placeholder="e.g. Tomorrow morning between 09:00 and 11:00"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
             )}
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="name" className="block text-sm font-medium text-slate-700">
-                  Full name (fictional in sandbox)
-                </label>
-                <input
-                  id="name"
-                  required
-                  type="text"
-                  value={patientName}
-                  onChange={(e) => setPatientName(e.target.value)}
-                  placeholder="e.g. Sipho Ndlovu"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="phone" className="block text-sm font-medium text-slate-700">
-                  Phone number (international format)
-                </label>
-                <input
-                  id="phone"
-                  required
-                  type="tel"
-                  value={patientPhone}
-                  onChange={(e) => setPatientPhone(e.target.value)}
-                  placeholder="+27110005555"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-
-            <fieldset>
-              <legend className="block text-sm font-medium text-slate-700">How are you paying?</legend>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                {(
-                  [
-                    ["cash", "Cash / Private Pay"],
-                    ["medical_aid", "Medical Aid"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={paymentType === value}
-                    onClick={() => setPaymentType(value)}
-                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition ${
-                      paymentType === value
-                        ? "border-slate-900 bg-slate-900 text-white"
-                        : "border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-400"
-                    }`}
+            <form onSubmit={handleSubmit}>
+              {data.services.length > 0 && (
+                <div>
+                  <label htmlFor="service">1. Visit type</label>
+                  <Select
+                    id="service"
+                    value={selectedServiceId}
+                    onChange={(e) => {
+                      setSelectedServiceId(e.target.value);
+                      void loadAvailability(e.target.value);
+                    }}
                   >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {paymentType === "medical_aid" && (
-                <div className="mt-3">
-                  <label htmlFor="scheme" className="block text-sm font-medium text-slate-700">
-                    Medical aid scheme
-                  </label>
-                  <select
-                    id="scheme"
-                    value={medicalAidScheme}
-                    onChange={(e) => setMedicalAidScheme(e.target.value)}
-                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  >
-                    {SA_MEDICAL_AID_SCHEMES.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
+                    {data.services.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.durationMinutes} min)
                       </option>
                     ))}
-                  </select>
-                  <p className="mt-1.5 text-xs text-slate-500">
-                    Scheme name only — do not enter your membership number or SA ID here.
-                  </p>
+                  </Select>
                 </div>
               )}
-            </fieldset>
-
-            <div>
-              <label htmlFor="note" className="block text-sm font-medium text-slate-700">
-                Short non-clinical note (optional — do not enter ID or medical aid numbers)
+              {data.clinic.bookingMode === "direct_booking" ? (
+                <div>
+                  <span>2. Choose an open time (Johannesburg time)</span>
+                  {data.slots.length === 0 ? (
+                    <p>
+                      No open slots right now — submitting will log a callback
+                      request for reception.
+                    </p>
+                  ) : (
+                    <div className="slots">
+                      {" "}
+                      {data.slots.slice(0, 12).map((slot) => {
+                        const active = selectedSlot === slot.startsAt;
+                        return (
+                          <button
+                            key={slot.startsAt}
+                            type="button"
+                            onClick={() => setSelectedSlot(slot.startsAt)}
+                            aria-pressed={active}
+                          >
+                            {slot.labelSast}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label htmlFor="window">2. Preferred day / time window</label>
+                  <Input
+                    id="window"
+                    type="text"
+                    value={preferredWindow}
+                    onChange={(e) => setPreferredWindow(e.target.value)}
+                    placeholder="e.g. Tomorrow morning between 09:00 and 11:00"
+                  />
+                </div>
+              )}
+              <div className="pair">
+                {" "}
+                <div>
+                  <label htmlFor="name">Full name (fictional in sandbox)</label>
+                  <Input
+                    id="name"
+                    required
+                    type="text"
+                    value={patientName}
+                    onChange={(e) => setPatientName(e.target.value)}
+                    placeholder="e.g. Sipho Ndlovu"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="phone">
+                    Phone number (international format)
+                  </label>
+                  <Input
+                    id="phone"
+                    required
+                    type="tel"
+                    value={patientPhone}
+                    onChange={(e) => setPatientPhone(e.target.value)}
+                    placeholder="+27110005555"
+                  />
+                </div>
+              </div>
+              <PaymentPicker
+                idPrefix="booking"
+                type={paymentType}
+                scheme={medicalAidScheme}
+                onType={setPaymentType}
+                onScheme={setMedicalAidScheme}
+              />{" "}
+              <div>
+                <label htmlFor="note">
+                  Short non-clinical note (optional — do not enter ID or medical
+                  aid numbers)
+                </label>
+                <Input
+                  id="note"
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="e.g. Routine check-up (try typing 'chest pain' or 'repeat prescription' to test safety rules)"
+                />
+              </div>
+              <label>
+                <Toggle
+                  checked={whatsappOptIn}
+                  onChange={(e) => setWhatsappOptIn(e.target.checked)}
+                />
+                It is safe to send me a neutral WhatsApp booking confirmation on
+                this number (no clinical details).
               </label>
-              <input
-                id="note"
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="e.g. Routine check-up (try typing 'chest pain' or 'repeat prescription' to test safety rules)"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                checked={whatsappOptIn}
-                onChange={(e) => setWhatsappOptIn(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              It is safe to send me a neutral WhatsApp booking confirmation on this number (no clinical details).
-            </label>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-            >
-              {submitting
-                ? "Saving…"
-                : data.clinic.bookingMode === "direct_booking"
-                  ? "Confirm Appointment"
-                  : "Send Callback Request"}
-            </button>
-          </form>
-        </div>
-      )}
-    </main>
+              <Button type="submit" disabled={submitting || loading}>
+                {submitting ? (
+                  <BrailleSpinner />
+                ) : data.clinic.bookingMode === "direct_booking" ? (
+                  "Confirm Appointment"
+                ) : (
+                  "Send Callback Request"
+                )}
+              </Button>
+            </form>
+          </div>
+        )}
+      </main>
+    </>
   );
 }
