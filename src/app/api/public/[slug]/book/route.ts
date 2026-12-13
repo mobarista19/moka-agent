@@ -15,6 +15,7 @@ import {
 } from "@/lib/booking";
 import { getSystemRepository } from "@/lib/repo";
 import { classifyMessage } from "@/lib/safety";
+import type { PaymentType } from "@/lib/supabase/types";
 import { formatSastLabel, parseBusinessHours } from "@/lib/timezone";
 import { sendNeutralWhatsAppTemplate } from "@/lib/whatsapp-client";
 
@@ -25,6 +26,8 @@ interface PublicBookBody {
   startsAtIso?: string;
   preferredWindow?: string;
   preferredLanguage?: string;
+  paymentType?: PaymentType;
+  medicalAidScheme?: string | null;
   whatsappOptIn?: boolean;
   note?: string;
   idempotencyKey?: string;
@@ -175,6 +178,8 @@ export async function POST(
       callerPhoneE164: patientPhone,
       preferredWindow: body.preferredWindow?.trim() || (requestedStart ? formatSastLabel(requestedStart) : "Next open slot"),
       preferredLanguage: body.preferredLanguage ?? "en",
+      paymentType: body.paymentType ?? "unknown",
+      medicalAidScheme: body.paymentType === "medical_aid" ? (body.medicalAidScheme?.trim() || null) : null,
       isAfterHours: plan.isAfterHours,
       urgencyFlag: "routine",
       responseDueAt: plan.responseDueAt?.toISOString() ?? null,
@@ -223,7 +228,22 @@ export async function POST(
       startsAt: plan.slot.startsAt.toISOString(),
       endsAt: plan.slot.endsAt.toISOString(),
       source: "web_booking",
+      paymentType: body.paymentType ?? "unknown",
+      medicalAidScheme: body.paymentType === "medical_aid" ? (body.medicalAidScheme?.trim() || null) : null,
     });
+
+    // Keep paperless patient directory updated with admin-only contact & payment scheme
+    if (created) {
+      void repo.upsertPatient({
+        clinicId: clinic.id,
+        fullName: patientName,
+        phoneE164: patientPhone,
+        preferredLanguage: body.preferredLanguage ?? "en",
+        paymentType: body.paymentType ?? "unknown",
+        medicalAidScheme: body.paymentType === "medical_aid" ? (body.medicalAidScheme?.trim() || null) : null,
+        whatsappOptIn: Boolean(body.whatsappOptIn),
+      });
+    }
 
     await repo.recordAuditEvent({
       clinicId: clinic.id,

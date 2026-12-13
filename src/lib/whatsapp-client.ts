@@ -15,6 +15,7 @@ import type { ClinicRow } from "./supabase/types";
 export type ApprovedTemplateName =
   | "missed_call_followup_neutral"
   | "appointment_confirmed_neutral"
+  | "appointment_reminder_neutral"
   | "callback_queued_neutral"
   | "staff_followup_neutral";
 

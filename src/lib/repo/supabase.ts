@@ -11,6 +11,7 @@
  */
 
 import { isDuplicateError, isOverlapError } from "../booking";
+import { sanitisePmsPortalUrl } from "../pms/adapter";
 import { sanitizeAuditMetadata } from "../safety";
 import { parseBusinessHours } from "../timezone";
 import type {
@@ -20,24 +21,33 @@ import type {
   CallbackRequestRow,
   CallbackStatus,
   CallLogRow,
+  CashReceiptRow,
+  ClinicalNoteRow,
   ClinicRow,
   DeliveryStatus,
   Json,
   MokaClient,
   ServiceTypeRow,
   UrgencyFlag,
+  WalkInQueueRow,
+  WalkInStatus,
   WhatsAppMessageRow,
 } from "../supabase/types";
 import {
   type AuditEventInput,
   type CreateAppointmentInput,
   type CreateCallbackInput,
+  type CreateCashReceiptInput,
+  type CreateClinicalNoteInput,
+  type CreateWalkInInput,
   type CreateWhatsAppMessageInput,
   type MokaRepository,
+  type PatientWithGuardians,
   RepoError,
   type UpdateCallbackInput,
   type UpdateClinicSettingsInput,
   type UpsertCallLogInput,
+  type UpsertPatientInput,
 } from "./types";
 
 function throwIfError(error: { message: string; code?: string } | null): void {
@@ -156,6 +166,8 @@ export class SupabaseRepository implements MokaRepository {
         ends_at: input.endsAt,
         status: "confirmed",
         source: input.source,
+        payment_type: input.paymentType ?? "unknown",
+        medical_aid_scheme: input.medicalAidScheme ?? null,
       })
       .select("*")
       .single();
@@ -193,6 +205,206 @@ export class SupabaseRepository implements MokaRepository {
       .maybeSingle();
     throwIfError(error);
     return data;
+  }
+
+  async markAppointmentReminderSent(
+    clinicId: string,
+    appointmentId: string,
+    sentAtIso: string,
+  ): Promise<AppointmentRow | null> {
+    const { data, error } = await this.client
+      .from("appointments")
+      .update({ reminder_sent_at: sentAtIso })
+      .eq("clinic_id", clinicId)
+      .eq("id", appointmentId)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error);
+    return data;
+  }
+
+  async listPatients(clinicId: string, query?: string): Promise<PatientWithGuardians[]> {
+    const { data: patients, error } = await this.client
+      .from("patients")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .order("full_name", { ascending: true });
+    throwIfError(error);
+
+    const { data: guardians, error: gErr } = await this.client
+      .from("guardians")
+      .select("*")
+      .eq("clinic_id", clinicId);
+    throwIfError(gErr);
+
+    const q = query?.trim().toLowerCase() ?? "";
+    const filtered = (patients ?? []).filter((p) => {
+      if (!q) return true;
+      return (
+        p.full_name.toLowerCase().includes(q) ||
+        p.phone_e164.toLowerCase().includes(q) ||
+        (p.medical_aid_scheme ?? "").toLowerCase().includes(q)
+      );
+    });
+
+    return filtered.map((p) => ({
+      ...p,
+      guardians: (guardians ?? []).filter((g) => g.patient_id === p.id),
+    }));
+  }
+
+  async upsertPatient(input: UpsertPatientInput): Promise<PatientWithGuardians> {
+    const nowIso = new Date().toISOString();
+    const { data: patient, error } = await this.client
+      .from("patients")
+      .upsert(
+        {
+          clinic_id: input.clinicId,
+          full_name: input.fullName,
+          phone_e164: input.phoneE164,
+          preferred_language: input.preferredLanguage ?? "en",
+          payment_type: input.paymentType ?? "unknown",
+          medical_aid_scheme: input.medicalAidScheme ?? null,
+          admin_notes: input.adminNotes ?? null,
+          whatsapp_opt_in: input.whatsappOptIn ?? false,
+          whatsapp_opt_in_at: input.whatsappOptIn ? nowIso : null,
+        },
+        { onConflict: "clinic_id,phone_e164" },
+      )
+      .select("*")
+      .single();
+    throwIfError(error);
+
+    if (input.guardianName?.trim() && input.guardianPhoneE164?.trim()) {
+      const { error: gErr } = await this.client.from("guardians").insert({
+        clinic_id: input.clinicId,
+        patient_id: patient!.id,
+        guardian_name: input.guardianName.trim(),
+        phone_e164: input.guardianPhoneE164.trim(),
+        relationship: input.guardianRelationship?.trim() || "Parent / Guardian",
+      });
+      throwIfError(gErr);
+    }
+
+    const { data: guardians, error: gListErr } = await this.client
+      .from("guardians")
+      .select("*")
+      .eq("clinic_id", input.clinicId)
+      .eq("patient_id", patient!.id);
+    throwIfError(gListErr);
+
+    return { ...patient!, guardians: guardians ?? [] };
+  }
+
+  async listWalkIns(clinicId: string): Promise<WalkInQueueRow[]> {
+    const { data, error } = await this.client
+      .from("walk_in_queue")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .order("checked_in_at", { ascending: true });
+    throwIfError(error);
+    return data ?? [];
+  }
+
+  async createWalkIn(input: CreateWalkInInput): Promise<WalkInQueueRow> {
+    const { data, error } = await this.client
+      .from("walk_in_queue")
+      .insert({
+        clinic_id: input.clinicId,
+        patient_name: input.patientName,
+        patient_phone_e164: input.patientPhoneE164,
+        payment_type: input.paymentType ?? "unknown",
+        medical_aid_scheme: input.medicalAidScheme ?? null,
+        priority: input.priority ?? "standard",
+        status: "waiting",
+      })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async updateWalkInStatus(
+    clinicId: string,
+    walkInId: string,
+    status: WalkInStatus,
+  ): Promise<WalkInQueueRow | null> {
+    const nowIso = new Date().toISOString();
+    const patch: Partial<WalkInQueueRow> = { status };
+    if (status === "in_consult") patch.called_at = nowIso;
+    if (status === "done" || status === "left") patch.completed_at = nowIso;
+
+    const { data, error } = await this.client
+      .from("walk_in_queue")
+      .update(patch)
+      .eq("clinic_id", clinicId)
+      .eq("id", walkInId)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error);
+    return data;
+  }
+
+  async listCashReceipts(clinicId: string, limit = 50): Promise<CashReceiptRow[]> {
+    const { data, error } = await this.client
+      .from("cash_receipts")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .order("issued_at", { ascending: false })
+      .limit(limit);
+    throwIfError(error);
+    return data ?? [];
+  }
+
+  async createCashReceipt(input: CreateCashReceiptInput): Promise<CashReceiptRow> {
+    const nowIso = new Date().toISOString();
+    const num = `MOKA-${nowIso.slice(0, 10).replace(/-/g, "")}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const { data, error } = await this.client
+      .from("cash_receipts")
+      .insert({
+        clinic_id: input.clinicId,
+        appointment_id: input.appointmentId ?? null,
+        walk_in_id: input.walkInId ?? null,
+        patient_name: input.patientName,
+        patient_phone_e164: input.patientPhoneE164 ?? null,
+        description: input.description,
+        amount_zar: Math.round(input.amountZar * 100) / 100,
+        payment_method: input.paymentMethod,
+        receipt_number: num,
+        issued_by_member_id: input.issuedByMemberId ?? null,
+      })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async listClinicalNotes(clinicId: string, patientId: string): Promise<ClinicalNoteRow[]> {
+    const { data, error } = await this.client
+      .from("clinical_notes")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("patient_id", patientId)
+      .order("created_at", { ascending: false });
+    throwIfError(error);
+    return data ?? [];
+  }
+
+  async createClinicalNote(input: CreateClinicalNoteInput): Promise<ClinicalNoteRow> {
+    const { data, error } = await this.client
+      .from("clinical_notes")
+      .insert({
+        clinic_id: input.clinicId,
+        patient_id: input.patientId,
+        author_member_id: input.authorMemberId ?? null,
+        author_name: input.authorName,
+        visit_summary: input.visitSummary,
+        follow_up_plan: input.followUpPlan ?? null,
+      })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
   }
 
   async upsertCallLog(input: UpsertCallLogInput): Promise<CallLogRow> {
@@ -273,6 +485,8 @@ export class SupabaseRepository implements MokaRepository {
         caller_phone_e164: input.callerPhoneE164,
         preferred_window: input.preferredWindow,
         preferred_language: input.preferredLanguage ?? "en",
+        payment_type: input.paymentType ?? "unknown",
+        medical_aid_scheme: input.medicalAidScheme ?? null,
         is_after_hours: input.isAfterHours,
         urgency_flag: input.urgencyFlag,
         status: "new",
@@ -404,6 +618,15 @@ export class SupabaseRepository implements MokaRepository {
     }
     if (patch.businessHoursJson !== undefined) {
       updatePayload.business_hours_json = patch.businessHoursJson;
+    }
+    if (patch.pmsName !== undefined) {
+      updatePayload.pms_name = patch.pmsName;
+    }
+    if (patch.pmsPortalUrl !== undefined) {
+      updatePayload.pms_portal_url = sanitisePmsPortalUrl(patch.pmsPortalUrl);
+    }
+    if (patch.defaultConsultFeeZar !== undefined) {
+      updatePayload.default_consult_fee_zar = patch.defaultConsultFeeZar;
     }
 
     const { data, error } = await this.client

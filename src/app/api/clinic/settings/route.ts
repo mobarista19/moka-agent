@@ -7,6 +7,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { sanitisePmsPortalUrl } from "@/lib/pms/adapter";
 import { getStaffRepository, RepoError } from "@/lib/repo";
 import { requireStaffIdentity, StaffAuthError } from "@/lib/staff-auth";
 import type { BookingMode, Json } from "@/lib/supabase/types";
@@ -42,6 +43,9 @@ interface PatchSettingsBody {
   emergencyScriptText?: string | null;
   afterHoursScriptText?: string | null;
   businessHoursJson?: Json;
+  pmsName?: string;
+  pmsPortalUrl?: string | null;
+  defaultConsultFeeZar?: number;
 }
 
 export async function PATCH(request: NextRequest) {
@@ -73,6 +77,25 @@ export async function PATCH(request: NextRequest) {
         { error: "defaultCallbackSlaMinutes must be an integer between 5 and 1440" },
         { status: 400 },
       );
+    }
+
+    if (
+      body.pmsPortalUrl !== undefined &&
+      body.pmsPortalUrl !== null &&
+      body.pmsPortalUrl.trim() !== "" &&
+      sanitisePmsPortalUrl(body.pmsPortalUrl) === null
+    ) {
+      return NextResponse.json(
+        { error: "PMS portal URL must start with https:// or http://" },
+        { status: 400 },
+      );
+    }
+
+    if (
+      body.defaultConsultFeeZar !== undefined &&
+      (!Number.isFinite(body.defaultConsultFeeZar) || body.defaultConsultFeeZar < 0)
+    ) {
+      return NextResponse.json({ error: "defaultConsultFeeZar must be >= 0" }, { status: 400 });
     }
 
     const repo = getStaffRepository(staff.accessToken);

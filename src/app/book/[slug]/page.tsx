@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { SA_MEDICAL_AID_SCHEMES } from "@/lib/pms/adapter";
 
 interface ServiceItem {
   id: string;
@@ -55,6 +56,8 @@ export default function PublicBookingPage() {
   const [preferredWindow, setPreferredWindow] = useState("");
   const [note, setNote] = useState("");
   const [whatsappOptIn, setWhatsappOptIn] = useState(true);
+  const [paymentType, setPaymentType] = useState<"cash" | "medical_aid">("cash");
+  const [medicalAidScheme, setMedicalAidScheme] = useState<string>(SA_MEDICAL_AID_SCHEMES[0]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,6 +109,8 @@ export default function PublicBookingPage() {
           startsAtIso: data?.clinic.bookingMode === "direct_booking" ? selectedSlot || undefined : undefined,
           preferredWindow: preferredWindow || undefined,
           whatsappOptIn,
+          paymentType,
+          medicalAidScheme: paymentType === "medical_aid" ? medicalAidScheme : null,
           note: note || undefined,
         }),
       });
@@ -300,6 +305,54 @@ export default function PublicBookingPage() {
                 />
               </div>
             </div>
+
+            <fieldset>
+              <legend className="block text-sm font-medium text-slate-700">How are you paying?</legend>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                {(
+                  [
+                    ["cash", "Cash / Private Pay"],
+                    ["medical_aid", "Medical Aid"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={paymentType === value}
+                    onClick={() => setPaymentType(value)}
+                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition ${
+                      paymentType === value
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-400"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {paymentType === "medical_aid" && (
+                <div className="mt-3">
+                  <label htmlFor="scheme" className="block text-sm font-medium text-slate-700">
+                    Medical aid scheme
+                  </label>
+                  <select
+                    id="scheme"
+                    value={medicalAidScheme}
+                    onChange={(e) => setMedicalAidScheme(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {SA_MEDICAL_AID_SCHEMES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    Scheme name only — do not enter your membership number or SA ID here.
+                  </p>
+                </div>
+              )}
+            </fieldset>
 
             <div>
               <label htmlFor="note" className="block text-sm font-medium text-slate-700">

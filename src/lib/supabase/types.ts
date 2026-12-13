@@ -26,6 +26,10 @@ export type CallbackStatus = "new" | "claimed" | "contacted" | "confirmed_visit"
 export type MessageDirection = "outbound" | "inbound";
 export type MessageCategory = "utility" | "service";
 export type DeliveryStatus = "queued" | "sent" | "delivered" | "read" | "failed";
+export type PaymentType = "cash" | "medical_aid" | "unknown";
+export type WalkInPriority = "standard" | "priority_child_elderly" | "urgent_triage";
+export type WalkInStatus = "waiting" | "in_consult" | "done" | "left";
+export type ReceiptPaymentMethod = "cash" | "card" | "eft" | "snapscan";
 
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
@@ -49,6 +53,9 @@ export type ClinicRow = {
   after_hours_script_text: string | null;
   default_callback_sla_minutes: number;
   escalation_contact_phone: string | null;
+  pms_name: string;
+  pms_portal_url: string | null;
+  default_consult_fee_zar: number;
   created_at: string;
   updated_at: string;
 };
@@ -80,6 +87,9 @@ export type PatientRow = {
   full_name: string;
   phone_e164: string;
   preferred_language: string;
+  payment_type: PaymentType;
+  medical_aid_scheme: string | null;
+  admin_notes: string | null;
   whatsapp_opt_in: boolean;
   whatsapp_opt_in_at: string | null;
   created_at: string;
@@ -130,6 +140,9 @@ export type AppointmentRow = {
   ends_at: string;
   status: AppointmentStatus;
   source: AppointmentSource;
+  payment_type: PaymentType;
+  medical_aid_scheme: string | null;
+  reminder_sent_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -146,6 +159,8 @@ export type CallbackRequestRow = {
   caller_phone_e164: string;
   preferred_window: string | null;
   preferred_language: string;
+  payment_type: PaymentType;
+  medical_aid_scheme: string | null;
   is_after_hours: boolean;
   urgency_flag: UrgencyFlag;
   status: CallbackStatus;
@@ -182,6 +197,48 @@ export type AuditEventRow = {
   created_at: string;
 };
 
+export type WalkInQueueRow = {
+  id: string;
+  clinic_id: string;
+  patient_id: string | null;
+  patient_name: string;
+  patient_phone_e164: string;
+  payment_type: PaymentType;
+  medical_aid_scheme: string | null;
+  priority: WalkInPriority;
+  status: WalkInStatus;
+  checked_in_at: string;
+  called_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+};
+
+export type CashReceiptRow = {
+  id: string;
+  clinic_id: string;
+  appointment_id: string | null;
+  walk_in_id: string | null;
+  patient_name: string;
+  patient_phone_e164: string | null;
+  description: string;
+  amount_zar: number;
+  payment_method: ReceiptPaymentMethod;
+  receipt_number: string;
+  issued_by_member_id: string | null;
+  issued_at: string;
+};
+
+export type ClinicalNoteRow = {
+  id: string;
+  clinic_id: string;
+  patient_id: string;
+  author_member_id: string | null;
+  author_name: string;
+  visit_summary: string;
+  follow_up_plan: string | null;
+  created_at: string;
+};
+
 /** Insert = required keys mandatory, everything else optional. */
 type TableDef<Row, Required extends keyof Row> = {
   Row: Row;
@@ -212,6 +269,15 @@ export type Database = {
         "clinic_id" | "meta_message_id" | "direction" | "peer_phone_e164" | "message_category"
       >;
       audit_events: TableDef<AuditEventRow, "clinic_id" | "event_type" | "entity_type">;
+      walk_in_queue: TableDef<WalkInQueueRow, "clinic_id" | "patient_name" | "patient_phone_e164">;
+      clinical_notes: TableDef<
+        ClinicalNoteRow,
+        "clinic_id" | "patient_id" | "author_name" | "visit_summary"
+      >;
+      cash_receipts: TableDef<
+        CashReceiptRow,
+        "clinic_id" | "patient_name" | "description" | "amount_zar" | "receipt_number"
+      >;
     };
     Views: { [_ in never]: never };
     Functions: {

@@ -11,13 +11,22 @@ import type {
   CallChannel,
   CallLogRow,
   CallOutcome,
+  CashReceiptRow,
+  ClinicalNoteRow,
   ClinicRow,
   DeliveryStatus,
+  GuardianRow,
   Json,
   MessageCategory,
   MessageDirection,
+  PatientRow,
+  PaymentType,
+  ReceiptPaymentMethod,
   ServiceTypeRow,
   UrgencyFlag,
+  WalkInPriority,
+  WalkInQueueRow,
+  WalkInStatus,
   WhatsAppMessageRow,
 } from "../supabase/types";
 
@@ -40,6 +49,8 @@ export interface CreateAppointmentInput {
   startsAt: string;
   endsAt: string;
   source: AppointmentSource;
+  paymentType?: PaymentType;
+  medicalAidScheme?: string | null;
 }
 
 export interface CreateCallbackInput {
@@ -52,9 +63,59 @@ export interface CreateCallbackInput {
   callerPhoneE164: string;
   preferredWindow: string | null;
   preferredLanguage?: string;
+  paymentType?: PaymentType;
+  medicalAidScheme?: string | null;
   isAfterHours: boolean;
   urgencyFlag: UrgencyFlag;
   responseDueAt: string | null;
+}
+
+export interface UpsertPatientInput {
+  clinicId: string;
+  fullName: string;
+  phoneE164: string;
+  preferredLanguage?: string;
+  paymentType?: PaymentType;
+  medicalAidScheme?: string | null;
+  adminNotes?: string | null;
+  whatsappOptIn?: boolean;
+  guardianName?: string | null;
+  guardianPhoneE164?: string | null;
+  guardianRelationship?: string | null;
+}
+
+export interface PatientWithGuardians extends PatientRow {
+  guardians: GuardianRow[];
+}
+
+export interface CreateWalkInInput {
+  clinicId: string;
+  patientName: string;
+  patientPhoneE164: string;
+  paymentType?: PaymentType;
+  medicalAidScheme?: string | null;
+  priority?: WalkInPriority;
+}
+
+export interface CreateCashReceiptInput {
+  clinicId: string;
+  appointmentId?: string | null;
+  walkInId?: string | null;
+  patientName: string;
+  patientPhoneE164?: string | null;
+  description: string;
+  amountZar: number;
+  paymentMethod: ReceiptPaymentMethod;
+  issuedByMemberId?: string | null;
+}
+
+export interface CreateClinicalNoteInput {
+  clinicId: string;
+  patientId: string;
+  authorMemberId?: string | null;
+  authorName: string;
+  visitSummary: string;
+  followUpPlan?: string | null;
 }
 
 export interface UpsertCallLogInput {
@@ -94,6 +155,9 @@ export interface UpdateClinicSettingsInput {
   emergencyScriptText?: string | null;
   afterHoursScriptText?: string | null;
   businessHoursJson?: Json;
+  pmsName?: string;
+  pmsPortalUrl?: string | null;
+  defaultConsultFeeZar?: number;
 }
 
 export interface UpdateCallbackInput {
@@ -150,6 +214,32 @@ export interface MokaRepository {
     appointmentId: string,
     status: AppointmentStatus,
   ): Promise<AppointmentRow | null>;
+  markAppointmentReminderSent(
+    clinicId: string,
+    appointmentId: string,
+    sentAtIso: string,
+  ): Promise<AppointmentRow | null>;
+
+  // Paperless patient profiles & dependants/guardians
+  listPatients(clinicId: string, query?: string): Promise<PatientWithGuardians[]>;
+  upsertPatient(input: UpsertPatientInput): Promise<PatientWithGuardians>;
+
+  // Walk-in queue
+  listWalkIns(clinicId: string): Promise<WalkInQueueRow[]>;
+  createWalkIn(input: CreateWalkInInput): Promise<WalkInQueueRow>;
+  updateWalkInStatus(
+    clinicId: string,
+    walkInId: string,
+    status: WalkInStatus,
+  ): Promise<WalkInQueueRow | null>;
+
+  // Cash / private-pay receipts
+  listCashReceipts(clinicId: string, limit?: number): Promise<CashReceiptRow[]>;
+  createCashReceipt(input: CreateCashReceiptInput): Promise<CashReceiptRow>;
+
+  // Clinician-only clinical notes (append-only; role gate enforced by route + RLS)
+  listClinicalNotes(clinicId: string, patientId: string): Promise<ClinicalNoteRow[]>;
+  createClinicalNote(input: CreateClinicalNoteInput): Promise<ClinicalNoteRow>;
 
   // Call logs
   upsertCallLog(input: UpsertCallLogInput): Promise<CallLogRow>;
