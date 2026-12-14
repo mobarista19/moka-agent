@@ -9,36 +9,12 @@ import {
   Toggle,
   PaymentPicker,
 } from "@/components/ui";
-import {
-  TopBar,
-  Breadcrumb,
-  ThemeToggle,
-  BrandMark,
-} from "@/components/shell";
-import {
-  IconHome,
-  IconInbox,
-  IconToday,
-  IconSchedule,
-  IconPatients,
-  IconPrescription,
-  IconVisitNotes,
-  IconInsights,
-  IconSettings,
-  IconPanelOpen,
-  IconPanelClose,
-  IconSpark,
-  IconPhone,
-  IconExternalLink,
-} from "@/components/icons";
-import Link from "next/link";
+import { TopBar, Breadcrumb } from "@/components/shell";
+import { IconExternalLink } from "@/components/icons";
 import { useState, type ReactNode } from "react";
 import { searchSaPharmacies } from "@/lib/clinical/sa-pharmacies";
-import {
-  canViewClinicianNav,
-  canViewPracticeNav,
-  getVisibleNavTabs,
-} from "@/lib/staff/profiles";
+import { getVisibleNavTabs } from "@/lib/staff/profiles";
+import Sidebar from "./Sidebar";
 import HomeView from "./HomeView";
 import InboxView from "./InboxView";
 import TodayView from "./TodayView";
@@ -49,7 +25,6 @@ import VisitNotesView from "./VisitNotesView";
 import InsightsView from "./InsightsView";
 import SettingsView from "./SettingsView";
 import useDashboard, {
-  SANDBOX_CLINICS,
   LANGUAGES,
   RECEIPT_METHODS,
   type Dashboard,
@@ -57,13 +32,6 @@ import useDashboard, {
   type WalkInPriority,
   type ReceiptPaymentMethod,
 } from "./useDashboard";
-
-type NavItem = {
-  id: TabKey;
-  label: string;
-  icon: ReactNode;
-  badge?: ReactNode;
-};
 
 const TAB_META: Record<TabKey, { title: string; cta: string }> = {
   home: { title: "Home", cta: "+ Walk-in" },
@@ -89,19 +57,13 @@ const VIEWS: Record<TabKey, (props: { model: Dashboard }) => ReactNode> = {
   settings: SettingsView,
 };
 
-const countBadge = (n: number) =>
-  n > 0 ? <span className="nav-badge">{n}</span> : undefined;
-
 export default function DashboardShell() {
   const model = useDashboard();
   const {
-    clinicId,
     role,
     tab,
     setTab,
     clinic,
-    appointments,
-    patients,
     mode,
     loading,
     banner,
@@ -110,20 +72,11 @@ export default function DashboardShell() {
     busyKey,
     activeModal,
     setActiveModal,
-    staffProfiles,
-    activeStaffId,
-    switchStaffProfile,
-    sidebarCollapsed,
-    toggleSidebarCollapsed,
-    resetForClinicSwitch,
     sendReminders,
     runEscalationSweep,
     pmsEnabled,
     pmsLabel,
     portalUrl,
-    openCallbacksCount,
-    readyCheckoutCount,
-    activeRoomsCount,
   } = model;
   const [open, setOpen] = useState(false);
   const demo = mode === "demo";
@@ -135,81 +88,10 @@ export default function DashboardShell() {
   const activeMeta = TAB_META[activeTab];
   const View = VIEWS[activeTab];
 
-  const todayCount = readyCheckoutCount + activeRoomsCount;
-  const primaryNav: NavItem[] = [
-    { id: "home", label: "Home", icon: <IconHome className="nav-icon" /> },
-    {
-      id: "inbox",
-      label: "Inbox",
-      icon: <IconInbox className="nav-icon" />,
-      badge:
-        openCallbacksCount > 0 ? (
-          <span className="nav-badge badge-red">{openCallbacksCount}</span>
-        ) : undefined,
-    },
-    {
-      id: "today",
-      label: "Today",
-      icon: <IconToday className="nav-icon" />,
-      badge: countBadge(todayCount),
-    },
-    {
-      id: "schedule",
-      label: "Schedule",
-      icon: <IconSchedule className="nav-icon" />,
-      badge: countBadge(appointments.length),
-    },
-    {
-      id: "patients",
-      label: "Patients",
-      icon: <IconPatients className="nav-icon" />,
-      badge: countBadge(patients.length),
-    },
-  ];
-  const clinicianNav: NavItem[] = [
-    {
-      id: "scripts",
-      label: "Scripts & Certs",
-      icon: <IconPrescription className="nav-icon" />,
-    },
-    {
-      id: "notes",
-      label: "Visit Notes",
-      icon: <IconVisitNotes className="nav-icon" />,
-    },
-  ];
-  const practiceNav: NavItem[] = [
-    {
-      id: "insights",
-      label: "Insights",
-      icon: <IconInsights className="nav-icon" />,
-    },
-    {
-      id: "settings",
-      label: "Settings",
-      icon: <IconSettings className="nav-icon" />,
-    },
-  ];
-
-  function renderNavItem({ id, label, icon, badge }: NavItem) {
-    return (
-      <button
-        key={id}
-        type="button"
-        className="nav-item"
-        aria-current={activeTab === id ? "page" : undefined}
-        title={label}
-        onClick={() => {
-          setTab(id);
-          setOpen(false);
-          setError(null);
-        }}
-      >
-        {icon}
-        <span className="nav-label">{label}</span>
-        {badge}
-      </button>
-    );
+  function navigate(id: TabKey) {
+    setTab(id);
+    setOpen(false);
+    setError(null);
   }
 
   function runPrimaryAction() {
@@ -241,8 +123,6 @@ export default function DashboardShell() {
     }
   }
 
-  const activeStaffOptions = staffProfiles.filter((s) => s.isActive);
-
   return (
     <main
       className="workspace"
@@ -257,95 +137,13 @@ export default function DashboardShell() {
           onClick={() => setOpen(false)}
         />
       )}
-      <aside
-        className={`sidebar${sidebarCollapsed ? " collapsed" : ""}${open ? " shown" : ""}`}
-      >
-        <div className="sidebar-head">
-          <Link href="/" className="brand-link" aria-label="Moka home">
-            <BrandMark compact={sidebarCollapsed} />
-          </Link>
-          <button
-            type="button"
-            className="sidebar-toggle btn-ghost"
-            onClick={toggleSidebarCollapsed}
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            {sidebarCollapsed ? <IconPanelOpen /> : <IconPanelClose />}
-          </button>
-        </div>
-        {demo && (
-          <div className="switches">
-            <label>
-              <span className="inline-flex items-center gap-1">
-                <IconSpark size={12} className="text-[var(--brand-aqua)]" />
-                Clinic
-              </span>
-              <Select
-                disabled={loading}
-                value={clinicId}
-                onChange={(e) => resetForClinicSwitch(e.target.value)}
-              >
-                {SANDBOX_CLINICS.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <label>
-              Active staff
-              <Select
-                disabled={loading || activeStaffOptions.length === 0}
-                value={activeStaffId}
-                onChange={(e) => switchStaffProfile(e.target.value)}
-              >
-                {activeStaffOptions.length === 0 ? (
-                  <option value={activeStaffId} disabled>
-                    No active staff
-                  </option>
-                ) : (
-                  activeStaffOptions.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {`${p.name} · ${p.title}`}
-                    </option>
-                  ))
-                )}
-              </Select>
-            </label>
-          </div>
-        )}
-        <nav className="nav-section">{primaryNav.map(renderNavItem)}</nav>
-        {canViewClinicianNav(role) && (
-          <nav className="nav-section" aria-label="Clinician">
-            <div className="nav-group-label">Clinician</div>
-            {clinicianNav.map(renderNavItem)}
-          </nav>
-        )}
-        {canViewPracticeNav(role) && (
-          <nav className="nav-section" aria-label="Practice">
-            <div className="nav-group-label">Practice</div>
-            {practiceNav.map(renderNavItem)}
-          </nav>
-        )}
-        <footer>
-          <Link href="/simulator" title="Call & WhatsApp Simulator">
-            <IconPhone size={15} />
-            <span className="sidebar-hide">Call &amp; WhatsApp Simulator</span>
-          </Link>
-          {clinic && (
-            <Link
-              href={`/book/${clinic.slug}`}
-              target="_blank"
-              title="Public Booking Page"
-            >
-              <IconExternalLink size={15} />
-              <span className="sidebar-hide">Public Booking Page</span>
-            </Link>
-          )}
-          <ThemeToggle compact={sidebarCollapsed} />
-        </footer>
-      </aside>
+      <Sidebar
+        model={model}
+        activeTab={activeTab}
+        open={open}
+        onNavigate={navigate}
+        onClose={() => setOpen(false)}
+      />
       <div className="well">
         <TopBar>
           <button

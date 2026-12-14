@@ -215,3 +215,29 @@ export const IconX = (p: IconProps) => (
     <path d="m4 4 8 8M12 4l-8 8" />
   </Svg>
 );
+export const IconBell = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 6.6a4 4 0 0 1 8 0c0 3.4 1.4 4.6 1.4 4.6H2.6S4 10 4 6.6z" />
+    <path d="M6.6 13.4a1.5 1.5 0 0 0 2.8 0" />
+  </Svg>
+);
+export const IconMore = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="3.5" cy="8" r=".6" fill="currentColor" />
+    <circle cx="8" cy="8" r=".6" fill="currentColor" />
+    <circle cx="12.5" cy="8" r=".6" fill="currentColor" />
+  </Svg>
+);
+export const IconUserPlus = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="6.4" cy="5.4" r="2.6" />
+    <path d="M1.8 13.8c.5-2.5 2.3-4 4.6-4 1.2 0 2.3.4 3.1 1.2" />
+    <path d="M12.2 9v4.6M9.9 11.3h4.6" />
+  </Svg>
+);
+export const IconGlobe = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="8" cy="8" r="6" />
+    <path d="M2 8h12M8 2c1.6 1.7 2.4 3.7 2.4 6S9.6 12.3 8 14C6.4 12.3 5.6 10.3 5.6 8S6.4 3.7 8 2z" />
+  </Svg>
+);
