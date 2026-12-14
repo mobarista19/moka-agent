@@ -140,6 +140,11 @@ export default function InboxView({ model }: { model: Dashboard }) {
                   {formatLocalSast(cb.response_due_at)} SAST
                   {assignee ? ` · Assigned to ${assignee}` : ""}
                 </small>
+                {cb.staff_note && (
+                  <small className="staff-note" title="Handoff note from the WhatsApp assistant">
+                    {cb.staff_note}
+                  </small>
+                )}
               </div>
               <div className="actions">
                 {!resolved && claim && (

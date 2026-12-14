@@ -93,6 +93,7 @@ export default function SimulatorPage() {
     message?: string;
     simulateAfterHours?: boolean;
     autoBookFirstSlot?: boolean;
+    resetConversation?: boolean;
   }) {
     setRunning(true);
     setError("");
@@ -111,6 +112,7 @@ export default function SimulatorPage() {
           simulateAfterHours:
             overrides?.simulateAfterHours ?? simulateAfterHours,
           autoBookFirstSlot: overrides?.autoBookFirstSlot ?? autoBookFirstSlot,
+          resetConversation: overrides?.resetConversation ?? false,
         }),
       });
       const json = (await res.json()) as SimResponse;
@@ -257,6 +259,16 @@ export default function SimulatorPage() {
             <Button type="submit" disabled={running}>
               {running ? <BrailleSpinner /> : "Run Test"}
             </Button>
+            {channel === "whatsapp" && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={running}
+                onClick={() => void runSim({ message: "", resetConversation: true })}
+              >
+                Start a new WhatsApp conversation
+              </Button>
+            )}
           </form>
         </section>
         <section aria-live="polite">
@@ -304,7 +316,8 @@ export default function SimulatorPage() {
               )}
               {result.createdAppointmentId && (
                 <p>
-                  Confirmed live booking ({result.bookedSlotSast}).{" "}
+                  Confirmed live booking
+                  {result.bookedSlotSast ? ` (${result.bookedSlotSast})` : ""}.{" "}
                   <Link href={`/dashboard?clinic=${target}&view=appointments`}>
                     View in Dashboard →
                   </Link>
@@ -320,7 +333,7 @@ export default function SimulatorPage() {
 function tone(outcome: string) {
   return outcome === "emergency_referred"
     ? "danger"
-    : outcome === "medication_staff_only"
+    : outcome === "medication_staff_only" || outcome === "staff_question_handoff"
       ? "warning"
       : "success";
 }

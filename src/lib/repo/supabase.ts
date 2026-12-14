@@ -38,6 +38,7 @@ import type {
   Json,
   MokaClient,
   ServiceTypeRow,
+  WhatsAppAgentConversationRow,
   UrgencyFlag,
   WalkInQueueRow,
   WalkInStatus,
@@ -55,6 +56,7 @@ import {
   type MokaRepository,
   type PatientWithGuardians,
   RepoError,
+  type SaveAgentConversationInput,
   type UpdateCallbackInput,
   type UpdateClinicSettingsInput,
   type UpdateStaffProfileInput,
@@ -546,6 +548,7 @@ export class SupabaseRepository implements MokaRepository {
         urgency_flag: input.urgencyFlag,
         status: "new",
         response_due_at: input.responseDueAt,
+        staff_note: input.staffNote ?? null,
       })
       .select("*")
       .single();
@@ -635,6 +638,49 @@ export class SupabaseRepository implements MokaRepository {
       .from("whatsapp_messages")
       .update({ delivery_status: status })
       .eq("meta_message_id", metaMessageId);
+    throwIfError(error);
+  }
+
+  async getAgentConversation(
+    clinicId: string,
+    peerPhoneE164: string,
+  ): Promise<WhatsAppAgentConversationRow | null> {
+    const { data, error } = await this.client
+      .from("whatsapp_agent_conversations")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("peer_phone_e164", peerPhoneE164)
+      .gt("expires_at", new Date().toISOString())
+      .maybeSingle();
+    throwIfError(error);
+    return data ?? null;
+  }
+
+  async saveAgentConversation(input: SaveAgentConversationInput): Promise<WhatsAppAgentConversationRow> {
+    const { data, error } = await this.client
+      .from("whatsapp_agent_conversations")
+      .upsert(
+        {
+          clinic_id: input.clinicId,
+          peer_phone_e164: input.peerPhoneE164,
+          stage: input.stage,
+          state_json: input.stateJson,
+          expires_at: input.expiresAt,
+        },
+        { onConflict: "clinic_id,peer_phone_e164" },
+      )
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async clearAgentConversation(clinicId: string, peerPhoneE164: string): Promise<void> {
+    const { error } = await this.client
+      .from("whatsapp_agent_conversations")
+      .delete()
+      .eq("clinic_id", clinicId)
+      .eq("peer_phone_e164", peerPhoneE164);
     throwIfError(error);
   }
 

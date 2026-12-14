@@ -19,7 +19,7 @@ import {
   detectHumanRequest,
 } from "@/lib/safety";
 import { formatSastLabel, parseBusinessHours, sastDateOf, sastToUtc } from "@/lib/timezone";
-import { triageInboundWhatsAppText } from "@/lib/whatsapp-client";
+import { getAgentBrain, runAgentTurn } from "@/lib/agent";
 
 interface SimulateBody {
   clinicSlug?: string;
@@ -29,6 +29,8 @@ interface SimulateBody {
   message?: string;
   simulateAfterHours?: boolean;
   autoBookFirstSlot?: boolean;
+  /** WhatsApp only: forget the agent's booking steps for this number first. */
+  resetConversation?: boolean;
 }
 
 export async function POST(request: NextRequest) {
@@ -62,8 +64,28 @@ export async function POST(request: NextRequest) {
     : new Date();
 
   if (channel === "whatsapp") {
-    const triage = triageInboundWhatsAppText(clinic, message);
+    // The same agent the live webhook uses, so the simulator shows exactly
+    // what a patient would get. Replies are never sent anywhere from here.
+    if (body.resetConversation) await repo.clearAgentConversation(clinic.id, callerPhone);
+    if (!message) {
+      return NextResponse.json({
+        channel: "whatsapp",
+        clinicName: clinic.name,
+        outcome: "reset",
+        reply: "Conversation cleared. The next message starts a fresh chat.",
+      });
+    }
     const metaId = `sim_wa_${randomUUID()}`;
+    const turn = await runAgentTurn({
+      repo,
+      clinic,
+      peerPhoneE164: callerPhone,
+      contactName: callerName,
+      text: message,
+      messageId: metaId,
+      now,
+      brain: getAgentBrain(),
+    });
 
     await repo.recordWhatsAppMessage({
       clinicId: clinic.id,
@@ -72,51 +94,28 @@ export async function POST(request: NextRequest) {
       peerPhoneE164: callerPhone,
       messageCategory: "service",
       deliveryStatus: "delivered",
-      detectedLanguage: triage.language,
+      detectedLanguage: turn.language,
     });
-
-    let createdCallbackId: string | null = null;
-    if (triage.kind !== "emergency") {
-      const cbPlan = planBooking({
-        bookingMode: "callback_queue",
-        hours,
-        service: { durationMinutes: 30, bufferMinutes: 0 },
-        existing: [],
-        now,
-        callbackSlaMinutes: clinic.default_callback_sla_minutes,
-      });
-      const { callback } = await repo.createCallback({
-        clinicId: clinic.id,
-        idempotencyKey: buildIdempotencyKey(metaId, "sim_whatsapp"),
-        source: "whatsapp",
-        requestType: triage.requestType,
-        callerName,
-        callerPhoneE164: callerPhone,
-        preferredWindow: message.slice(0, 120) || "WhatsApp reply",
-        preferredLanguage: triage.language,
-        isAfterHours: cbPlan.isAfterHours,
-        urgencyFlag: triage.urgencyFlag,
-        responseDueAt: cbPlan.kind === "callback_request" ? (cbPlan.responseDueAt?.toISOString() ?? null) : null,
-      });
-      createdCallbackId = callback.id;
-    }
 
     await repo.recordAuditEvent({
       clinicId: clinic.id,
-      eventType: `simulator.whatsapp.${triage.kind}`,
-      entityType: createdCallbackId ? "callback_request" : "whatsapp_message",
-      entityId: createdCallbackId,
-      metadata: { language: triage.language, code_switching: triage.codeSwitching },
+      eventType: `simulator.whatsapp.${turn.outcome}`,
+      entityType: turn.callbackId ? "callback_request" : turn.appointmentId ? "appointment" : "whatsapp_message",
+      entityId: turn.callbackId ?? turn.appointmentId ?? null,
+      metadata: { language: turn.language, code_switching: turn.codeSwitching, brain: turn.brain },
     });
 
     return NextResponse.json({
       channel: "whatsapp",
       clinicName: clinic.name,
-      outcome: triage.kind,
-      detectedLanguage: triage.language,
-      codeSwitching: triage.codeSwitching,
-      reply: triage.replyText,
-      createdCallbackId,
+      outcome: turn.outcome,
+      detectedLanguage: turn.language,
+      codeSwitching: turn.codeSwitching,
+      reply: turn.replyText,
+      createdCallbackId: turn.callbackId ?? null,
+      createdAppointmentId: turn.appointmentId ?? null,
+      brain: turn.brain,
+      brainFallback: turn.brainFallback ?? false,
     });
   }
 
