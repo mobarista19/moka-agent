@@ -5,13 +5,14 @@ import {
   Button,
   SegmentedControl,
   StatusBadge,
+  Toggle,
 } from "@/components/ui";
 import {
   CUSTOM_PHARMACY_OPTION_ID,
   SA_PHARMACIES,
   searchSaPharmacies,
 } from "@/lib/clinical/sa-pharmacies";
-import { isClinicianRole } from "@/lib/staff/profiles";
+import { canSaveClinicSettings, isClinicianRole } from "@/lib/staff/profiles";
 import {
   type Dashboard,
   type PatientItem,
@@ -212,6 +213,9 @@ export default function PatientsView({ model }: { model: Dashboard }) {
     pmsLabel,
     copyForPms,
     issueReceipt,
+    invoiceSenderEnabled,
+    toggleInvoiceSenderQuick,
+    sendInvoice,
     patientSearch,
     setPatientSearch,
     setRcName,
@@ -245,6 +249,18 @@ export default function PatientsView({ model }: { model: Dashboard }) {
     : [];
 
   const totalReceipted = receipts.reduce((sum, r) => sum + r.amount_zar, 0);
+
+  function sendReceiptInvoice(r: (typeof receipts)[number]) {
+    void sendInvoice({
+      key: `invoice-receipt-${r.id}`,
+      invoiceNumber: r.receipt_number,
+      patientName: r.patient_name,
+      patientPhoneE164: r.patient_phone_e164,
+      description: r.description,
+      amountZar: r.amount_zar,
+      paymentMethod: r.payment_method,
+    });
+  }
 
   function openReceiptFor(p: PatientItem) {
     setRcName(p.full_name);
@@ -448,6 +464,16 @@ export default function PatientsView({ model }: { model: Dashboard }) {
                         </div>
                         <StatusBadge tone="success">{r.payment_method}</StatusBadge>
                         <strong>{formatZar(r.amount_zar)}</strong>
+                        {invoiceSenderEnabled && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={busyKey === `invoice-receipt-${r.id}`}
+                            onClick={() => sendReceiptInvoice(r)}
+                          >
+                            Send Invoice
+                          </Button>
+                        )}
                       </div>
                     ))
                   )}
@@ -469,6 +495,21 @@ export default function PatientsView({ model }: { model: Dashboard }) {
                 </small>
               </h2>
             </div>
+            {canSaveClinicSettings(role) ? (
+              <label className="inline-flex items-center gap-2 text-xs">
+                <Toggle
+                  checked={invoiceSenderEnabled}
+                  onChange={(e) =>
+                    void toggleInvoiceSenderQuick(e.target.checked)
+                  }
+                />
+                Invoice Sender
+              </label>
+            ) : (
+              <StatusBadge tone={invoiceSenderEnabled ? "success" : ""}>
+                Invoice Sender: {invoiceSenderEnabled ? "On" : "Off"}
+              </StatusBadge>
+            )}
             <Button
               onClick={() => {
                 setRcName("");
@@ -498,6 +539,16 @@ export default function PatientsView({ model }: { model: Dashboard }) {
                 <strong className="text-right min-w-24">
                   {formatZar(r.amount_zar)}
                 </strong>
+                {invoiceSenderEnabled && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busyKey === `invoice-receipt-${r.id}`}
+                    onClick={() => sendReceiptInvoice(r)}
+                  >
+                    Send Invoice
+                  </Button>
+                )}
               </article>
             );
           })}

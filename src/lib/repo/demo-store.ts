@@ -173,6 +173,8 @@ export class DemoMemoryRepository implements MokaRepository {
       pms_name: "VeriClaim",
       pms_portal_url: "https://www.vericlaim.co.za",
       default_consult_fee_zar: 650,
+      has_invoice_sender: true,
+      invoice_sender_channel: "whatsapp",
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -202,6 +204,8 @@ export class DemoMemoryRepository implements MokaRepository {
       pms_name: "VeriClaim",
       pms_portal_url: "https://www.vericlaim.co.za",
       default_consult_fee_zar: 550,
+      has_invoice_sender: true,
+      invoice_sender_channel: "whatsapp",
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -1323,6 +1327,8 @@ export class DemoMemoryRepository implements MokaRepository {
         patch.pmsPortalUrl !== undefined ? sanitisePmsPortalUrl(patch.pmsPortalUrl) : existing.pms_portal_url,
       default_consult_fee_zar:
         patch.defaultConsultFeeZar !== undefined ? patch.defaultConsultFeeZar : existing.default_consult_fee_zar,
+      has_invoice_sender: patch.hasInvoiceSender ?? existing.has_invoice_sender,
+      invoice_sender_channel: patch.invoiceSenderChannel ?? existing.invoice_sender_channel,
       updated_at: new Date().toISOString(),
     };
     this.clinics.set(clinicId, updated);

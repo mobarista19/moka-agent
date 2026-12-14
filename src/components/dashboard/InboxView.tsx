@@ -130,9 +130,6 @@ export default function InboxView({ model }: { model: Dashboard }) {
                   <StatusBadge>
                     {formatPaymentLabel(cb.payment_type, cb.medical_aid_scheme)}
                   </StatusBadge>
-                  {cb.urgency_flag === "medication_staff_only" && (
-                    <StatusBadge tone="warning">Medication — Staff Only</StatusBadge>
-                  )}
                   {overdue && <StatusBadge tone="danger">SLA Overdue</StatusBadge>}
                   {cb.is_after_hours && <StatusBadge>After Hours</StatusBadge>}
                 </div>

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type CSSProperties } from "react";
 import { IconPlus, IconPrescription } from "@/components/icons";
-import { StatusBadge, TrafficDot } from "@/components/ui";
+import { OverflowMenu, StatusBadge, TrafficDot } from "@/components/ui";
 import { formatPaymentLabel } from "@/lib/pms/adapter";
 import { isClinicianRole } from "@/lib/staff/profiles";
 import {
@@ -92,6 +92,8 @@ export default function HomeView({ model }: { model: Dashboard }) {
     copyForPms,
     issueReceipt,
     completeCheckoutHandoff,
+    invoiceSenderEnabled,
+    sendInvoice,
   } = model;
 
   const [greeting, setGreeting] = useState("Good day");
@@ -325,44 +327,36 @@ export default function HomeView({ model }: { model: Dashboard }) {
               <div>
                 <div>{topReady.patientName}</div>
                 <small>
-                  {[
-                    topReady.tariffCode ? `Tariff ${topReady.tariffCode}` : null,
-                    topReady.icd10Code ? `ICD-10 ${topReady.icd10Code}` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ") || "No tariff or ICD-10 captured"}
+                  {topReady.clinicianName}
+                  {topReady.clinicianHpcsa ? ` · HPCSA ${topReady.clinicianHpcsa}` : ""}
                 </small>
-                <small>
-                  {formatPaymentLabel(
-                    topReady.paymentType,
-                    topReady.medicalAidScheme,
+              </div>
+              {(topReady.sickNoteStatus !== "none" ||
+                topReady.scriptStatus !== "none") && (
+                <div className="line">
+                  {topReady.sickNoteStatus !== "none" && (
+                    <StatusBadge tone="success">
+                      {topReady.sickNoteStatus === "printed"
+                        ? "Sick note printed"
+                        : "Sick note signed"}
+                    </StatusBadge>
                   )}
-                </small>
-              </div>
-              <div className="line">
-                <StatusBadge
-                  tone={topReady.sickNoteStatus === "none" ? "" : "success"}
-                >
-                  {topReady.sickNoteStatus === "none"
-                    ? "No sick note"
-                    : topReady.sickNoteStatus === "printed"
-                      ? "Sick note printed"
-                      : "Sick note signed"}
-                </StatusBadge>
-                <StatusBadge
-                  tone={topReady.scriptStatus === "none" ? "" : "warning"}
-                >
-                  {topReady.scriptStatus === "none"
-                    ? "No script"
-                    : topReady.scriptStatus === "printed_wet_sign"
-                      ? "Script printed — wet-sign"
-                      : "Script ready — wet-sign"}
-                </StatusBadge>
-              </div>
-              {topReady.followUpReminder && (
-                <small>Follow-up: {topReady.followUpReminder}</small>
+                  {topReady.scriptStatus !== "none" && (
+                    <StatusBadge tone="warning">
+                      {topReady.scriptStatus === "printed_wet_sign"
+                        ? "Script printed"
+                        : "Script ready to sign"}
+                    </StatusBadge>
+                  )}
+                </div>
               )}
               <div className="actions">
+                <button
+                  type="button"
+                  onClick={() => void completeCheckoutHandoff(topReady.id)}
+                >
+                  Complete Checkout
+                </button>
                 {pmsEnabled && (
                   <button
                     type="button"
@@ -386,26 +380,45 @@ export default function HomeView({ model }: { model: Dashboard }) {
                     {`Copy for ${pmsLabel}`}
                   </button>
                 )}
-                <button
-                  type="button"
-                  disabled={busyKey === `receipt-handoff-${topReady.id}`}
-                  onClick={() =>
-                    issueReceipt({
-                      key: `receipt-handoff-${topReady.id}`,
-                      patientName: topReady.patientName,
-                      phone: topReady.patientPhoneE164,
-                      amountZar: topReady.amountZar ?? defaultFee,
-                    })
-                  }
-                >
-                  Issue Receipt
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void completeCheckoutHandoff(topReady.id)}
-                >
-                  Mark Checked Out
-                </button>
+                <OverflowMenu>
+                  <button
+                    type="button"
+                    disabled={busyKey === `receipt-handoff-${topReady.id}`}
+                    onClick={() =>
+                      issueReceipt({
+                        key: `receipt-handoff-${topReady.id}`,
+                        patientName: topReady.patientName,
+                        phone: topReady.patientPhoneE164,
+                        amountZar: topReady.amountZar ?? defaultFee,
+                      })
+                    }
+                  >
+                    Issue Receipt
+                  </button>
+                  {invoiceSenderEnabled && (
+                    <button
+                      type="button"
+                      disabled={busyKey === `invoice-handoff-${topReady.id}`}
+                      onClick={() =>
+                        void sendInvoice({
+                          key: `invoice-handoff-${topReady.id}`,
+                          patientName: topReady.patientName,
+                          patientPhoneE164: topReady.patientPhoneE164,
+                          amountZar: topReady.amountZar ?? defaultFee,
+                          paymentMethod:
+                            topReady.paymentType === "cash"
+                              ? "Cash"
+                              : topReady.paymentType === "medical_aid"
+                                ? "Medical aid"
+                                : null,
+                          tariffCode: topReady.tariffCode,
+                        })
+                      }
+                    >
+                      Send Invoice
+                    </button>
+                  )}
+                </OverflowMenu>
               </div>
             </div>
           )}
@@ -438,9 +451,6 @@ export default function HomeView({ model }: { model: Dashboard }) {
               <div className="line">
                 {topCallback.status === "escalated" && (
                   <StatusBadge tone="danger">SLA Overdue</StatusBadge>
-                )}
-                {topCallback.urgency_flag === "medication_staff_only" && (
-                  <StatusBadge tone="warning">Medication — Staff Only</StatusBadge>
                 )}
                 {topCallback.is_after_hours && (
                   <StatusBadge>After Hours</StatusBadge>

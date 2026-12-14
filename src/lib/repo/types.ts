@@ -1,3 +1,4 @@
+import type { InvoiceChannel } from "../billing/invoice-sender";
 import type { CheckoutHandoffCard, CreateCheckoutHandoffInput } from "../clinical/checkout-handoff";
 import type { StaffProfile } from "../staff/profiles";
 import type {
@@ -184,6 +185,8 @@ export interface UpdateClinicSettingsInput {
   pmsName?: string;
   pmsPortalUrl?: string | null;
   defaultConsultFeeZar?: number;
+  hasInvoiceSender?: boolean;
+  invoiceSenderChannel?: InvoiceChannel;
 }
 
 export interface UpdateCallbackInput {

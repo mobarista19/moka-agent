@@ -452,6 +452,10 @@ function GlobalModals({ model }: { model: Dashboard }) {
     setRcAmount,
     rcMethod,
     setRcMethod,
+    invoiceSenderEnabled,
+    activeInvoiceChannel,
+    rcSendInvoice,
+    setRcSendInvoice,
   } = model;
   const [pharmQuery, setPharmQuery] = useState("");
   const pharmResults = searchSaPharmacies(pharmQuery, 8);
@@ -723,6 +727,16 @@ function GlobalModals({ model }: { model: Dashboard }) {
               ))}
             </Select>
           </div>
+          {invoiceSenderEnabled && (
+            <label>
+              <Toggle
+                checked={rcSendInvoice}
+                onChange={(e) => setRcSendInvoice(e.target.checked)}
+              />
+              Send neutral invoice to patient (
+              {activeInvoiceChannel === "email" ? "Email" : "WhatsApp text"})
+            </label>
+          )}
           <Button type="submit" disabled={busyKey === "receipt-form"}>
             Issue Receipt
           </Button>

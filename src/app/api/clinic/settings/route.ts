@@ -7,6 +7,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { isInvoiceChannel, type InvoiceChannel } from "@/lib/billing/invoice-sender";
 import { sanitisePmsPortalUrl } from "@/lib/pms/adapter";
 import { getStaffRepository, RepoError } from "@/lib/repo";
 import { requireStaffIdentity, StaffAuthError } from "@/lib/staff-auth";
@@ -47,6 +48,8 @@ interface PatchSettingsBody {
   pmsName?: string;
   pmsPortalUrl?: string | null;
   defaultConsultFeeZar?: number;
+  hasInvoiceSender?: boolean;
+  invoiceSenderChannel?: InvoiceChannel;
 }
 
 export async function PATCH(request: NextRequest) {
@@ -99,6 +102,17 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "defaultConsultFeeZar must be >= 0" }, { status: 400 });
     }
 
+    if (body.hasInvoiceSender !== undefined && typeof body.hasInvoiceSender !== "boolean") {
+      return NextResponse.json({ error: "hasInvoiceSender must be a boolean" }, { status: 400 });
+    }
+
+    if (body.invoiceSenderChannel !== undefined && !isInvoiceChannel(body.invoiceSenderChannel)) {
+      return NextResponse.json(
+        { error: "invoiceSenderChannel must be whatsapp, email or both" },
+        { status: 400 },
+      );
+    }
+
     const repo = getStaffRepository(staff.accessToken);
     const updated = await repo.updateClinicSettings(staff.clinicId, body);
     if (!updated) {
@@ -115,6 +129,7 @@ export async function PATCH(request: NextRequest) {
         booking_mode: updated.booking_mode,
         has_voice_ai: updated.has_voice_ai,
         sla_minutes: updated.default_callback_sla_minutes,
+        has_invoice_sender: updated.has_invoice_sender ?? false,
       },
     });
 

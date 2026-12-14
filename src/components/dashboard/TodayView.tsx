@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Input, SegmentedControl, Select, StatusBadge, TrafficDot } from "@/components/ui";
+import { OverflowMenu, SegmentedControl, StatusBadge, TrafficDot } from "@/components/ui";
 import type {
   CheckoutHandoffCard,
   ScriptCheckoutStatus,
@@ -9,9 +9,7 @@ import type {
 } from "@/lib/clinical/checkout-handoff";
 import {
   buildPharmacyDispatchPayload,
-  evaluatePharmacyDispatch,
-  S5_S6_DISPATCH_BLOCK_NOTICE,
-  searchSaPharmacies,
+  type PharmacyDispatchPayload,
   type PreferredPharmacy,
 } from "@/lib/clinical/sa-pharmacies";
 import { formatPaymentLabel } from "@/lib/pms/adapter";
@@ -98,14 +96,14 @@ function useNow(intervalMs = 60_000): number {
 // ---- label helpers -----------------------------------------------------------
 
 function sickNoteBadge(status: SickNoteCheckoutStatus): string | null {
-  if (status === "signed_ready") return "Sick note — signed";
-  if (status === "printed") return "Sick note — printed";
+  if (status === "signed_ready") return "Sick note signed";
+  if (status === "printed") return "Sick note printed";
   return null;
 }
 
 function scriptBadge(status: ScriptCheckoutStatus): string | null {
-  if (status === "ready_wet_sign") return "Script — ready to wet-sign";
-  if (status === "printed_wet_sign") return "Script — printed, wet-sign";
+  if (status === "ready_wet_sign") return "Script ready to sign";
+  if (status === "printed_wet_sign") return "Script printed";
   return null;
 }
 
@@ -267,33 +265,22 @@ function Ring({ label, value, total }: { label: string; value: number; total: nu
 
 // ---- Phase 1 pharmacy dispatch -----------------------------------------------
 
-function PharmacyDispatch({
-  card,
-  patient,
-  clinicName,
-  practicePhone,
-  copyText,
-}: {
-  card: CheckoutHandoffCard;
-  patient: PatientItem | null;
-  clinicName: string;
-  practicePhone: string | null;
-  copyText: (text: string, successMessage?: string) => Promise<void>;
-}) {
-  const [picked, setPicked] = useState<PreferredPharmacy | null>(null);
-  const [choosing, setChoosing] = useState(false);
-  const [query, setQuery] = useState("");
-
+/**
+ * Resolves the preferred pharmacy + dispatch payload for an S0–S4 script.
+ * Returns null for S5/S6 (legal notices live in Scripts & Certs), blocked
+ * payloads, or when no pharmacy is on file.
+ */
+function resolvePharmacyDispatch(
+  card: CheckoutHandoffCard,
+  patient: PatientItem | null,
+  clinicName: string,
+  practicePhone: string | null,
+): { pharmacy: PreferredPharmacy; payload: Extract<PharmacyDispatchPayload, { blocked: false }> } | null {
+  if (card.scriptStatus === "none") return null;
   const schedule = card.highestSchedule ?? null;
-  if (schedule === "S5" || schedule === "S6") {
-    return (
-      <p className="notice warning" role="note" style={{ margin: "6px 0 0" }}>
-        {S5_S6_DISPATCH_BLOCK_NOTICE}
-      </p>
-    );
-  }
+  if (schedule === "S5" || schedule === "S6") return null;
 
-  const preferred =
+  const pharmacy =
     toPharmacy(
       card.preferredPharmacyName,
       card.preferredPharmacyEmail,
@@ -304,108 +291,27 @@ function PharmacyDispatch({
       patient?.preferred_pharmacy_email,
       patient?.preferred_pharmacy_phone,
     );
-  const pharmacy = choosing ? picked : (picked ?? preferred);
+  if (!pharmacy) return null;
 
-  const dispatchSchedule = schedule ?? "S0";
-  const payload = pharmacy
-    ? buildPharmacyDispatchPayload({
-        pharmacy,
-        clinicName,
-        practicePhone,
-        clinicianName: card.clinicianName,
-        clinicianHpcsa: card.clinicianHpcsa,
-        clinicianBhf: card.clinicianBhf,
-        patientName: card.patientName,
-        highestSchedule: dispatchSchedule,
-        itemCount: card.scriptItemCount ?? undefined,
-        scriptDateSast: new Intl.DateTimeFormat("en-ZA", {
-          timeZone: SAST,
-          day: "numeric",
-          month: "short",
-          year: "numeric",
-        }).format(new Date(card.createdAt)),
-      })
-    : null;
-
-  if (payload?.blocked) {
-    return (
-      <p className="notice warning" role="note" style={{ margin: "6px 0 0" }}>
-        {payload.complianceNotice}
-      </p>
-    );
-  }
-
-  const options = searchSaPharmacies(query, 8);
-
-  return (
-    <div style={{ flexBasis: "100%", marginTop: 4 }}>
-      <small style={{ marginTop: 0 }}>
-        {evaluatePharmacyDispatch(dispatchSchedule).complianceNotice}
-        {schedule === null ? " Schedule not recorded — confirm S0–S4 before sending." : ""}
-      </small>
-      <div className="actions" style={{ marginTop: 6 }}>
-        {pharmacy && payload ? (
-          <>
-            <a className="pms-link" href={payload.mailtoUrl}>
-              Send to {pharmacy.name}
-            </a>
-            <button
-              type="button"
-              onClick={() =>
-                void copyText(payload.copyHeaderText, "Dispatch header copied.")
-              }
-            >
-              Copy Dispatch Header
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPicked(null);
-                setChoosing(true);
-              }}
-            >
-              Change pharmacy
-            </button>
-          </>
-        ) : (
-          <>
-            <Input
-              type="search"
-              aria-label="Search pharmacies"
-              placeholder="Search pharmacy…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              style={{ width: 170, minHeight: 28, fontSize: 12 }}
-            />
-            <Select
-              aria-label="Pick a pharmacy"
-              value=""
-              style={{ width: 220, minHeight: 28, fontSize: 12 }}
-              onChange={(e) => {
-                const found = options.find((p) => p.id === e.target.value);
-                if (!found) return;
-                setPicked({
-                  id: found.id,
-                  name: found.name,
-                  email: found.email,
-                  phone: found.phone,
-                });
-                setChoosing(false);
-                setQuery("");
-              }}
-            >
-              <option value="">Pick pharmacy…</option>
-              {options.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} — {p.city}
-                </option>
-              ))}
-            </Select>
-          </>
-        )}
-      </div>
-    </div>
-  );
+  const payload = buildPharmacyDispatchPayload({
+    pharmacy,
+    clinicName,
+    practicePhone,
+    clinicianName: card.clinicianName,
+    clinicianHpcsa: card.clinicianHpcsa,
+    clinicianBhf: card.clinicianBhf,
+    patientName: card.patientName,
+    highestSchedule: schedule ?? "S0",
+    itemCount: card.scriptItemCount ?? undefined,
+    scriptDateSast: new Intl.DateTimeFormat("en-ZA", {
+      timeZone: SAST,
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }).format(new Date(card.createdAt)),
+  });
+  if (payload.blocked) return null;
+  return { pharmacy, payload };
 }
 
 // ---- view ------------------------------------------------------------------------
@@ -433,6 +339,9 @@ export default function TodayView({ model }: { model: Dashboard }) {
     copyText,
     issueReceipt,
     completeCheckoutHandoff,
+    invoiceSenderEnabled,
+    activeInvoiceChannel,
+    sendInvoice,
     updateCallback,
     updateAppointment,
     updateWalkIn,
@@ -557,10 +466,10 @@ export default function TodayView({ model }: { model: Dashboard }) {
           <div className="line">
             <strong>{a.patient_name}</strong>
             <StatusBadge>Appointment</StatusBadge>
-            <StatusBadge>{formatPaymentLabel(a.payment_type, a.medical_aid_scheme)}</StatusBadge>
           </div>
           <small>
-            {a.patient_phone_e164} · {a.service_name ?? "Visit"} · {titleCase(a.source)}
+            {a.patient_phone_e164} · {a.service_name ?? "Visit"} ·{" "}
+            {formatPaymentLabel(a.payment_type, a.medical_aid_scheme)}
             {isToday ? "" : ` · ${formatLocalSast(a.starts_at)}`}
           </small>
         </div>
@@ -568,43 +477,45 @@ export default function TodayView({ model }: { model: Dashboard }) {
           <button type="button" onClick={() => void updateAppointment(a.id, "completed")}>
             Completed
           </button>
-          {pmsEnabled && (
+          <OverflowMenu>
+            {pmsEnabled && (
+              <button
+                type="button"
+                onClick={() =>
+                  void copyForPms({
+                    patientName: a.patient_name,
+                    phoneE164: a.patient_phone_e164,
+                    paymentType: a.payment_type,
+                    medicalAidScheme: a.medical_aid_scheme,
+                    visitLabel: a.service_name ?? "Visit",
+                    slotLabelSast: formatLocalSast(a.starts_at),
+                    source: a.source,
+                  })
+                }
+              >
+                {`Copy for ${pmsLabel}`}
+              </button>
+            )}
             <button
               type="button"
+              disabled={busyKey === `receipt-appt-${a.id}`}
               onClick={() =>
-                void copyForPms({
+                void issueReceipt({
+                  key: `receipt-appt-${a.id}`,
                   patientName: a.patient_name,
-                  phoneE164: a.patient_phone_e164,
-                  paymentType: a.payment_type,
-                  medicalAidScheme: a.medical_aid_scheme,
-                  visitLabel: a.service_name ?? "Visit",
-                  slotLabelSast: formatLocalSast(a.starts_at),
-                  source: a.source,
+                  phone: a.patient_phone_e164,
+                  appointmentId: a.id,
                 })
               }
             >
-              {`Copy for ${pmsLabel}`}
+              Issue Receipt
             </button>
-          )}
-          <button
-            type="button"
-            disabled={busyKey === `receipt-appt-${a.id}`}
-            onClick={() =>
-              void issueReceipt({
-                key: `receipt-appt-${a.id}`,
-                patientName: a.patient_name,
-                phone: a.patient_phone_e164,
-                appointmentId: a.id,
-              })
-            }
-          >
-            Issue Receipt
-          </button>
-          {clinician && (
-            <button type="button" onClick={() => openScripts(patient)}>
-              Script / Cert
-            </button>
-          )}
+            {clinician && (
+              <button type="button" onClick={() => openScripts(patient)}>
+                Script / Cert
+              </button>
+            )}
+          </OverflowMenu>
         </div>
       </div>
     );
@@ -642,28 +553,46 @@ export default function TodayView({ model }: { model: Dashboard }) {
               const sick = sickNoteBadge(card.sickNoteStatus);
               const script = scriptBadge(card.scriptStatus);
               const patient = patientFor(card.patientId, card.patientPhoneE164);
+              const dispatch = resolvePharmacyDispatch(
+                card,
+                patient,
+                clinicName,
+                practicePhone,
+              );
+              const invoicePayload = (channel?: "email") => ({
+                key: `invoice-handoff-${card.id}`,
+                patientName: card.patientName,
+                patientPhoneE164: card.patientPhoneE164,
+                amountZar: card.amountZar ?? defaultFee,
+                paymentMethod:
+                  card.paymentType === "cash"
+                    ? "Cash"
+                    : card.paymentType === "medical_aid"
+                      ? "Medical aid"
+                      : null,
+                tariffCode: card.tariffCode,
+                ...(channel ? { channel } : {}),
+              });
               return (
                 <div key={card.id} className="op-row" style={{ flexWrap: "wrap" }}>
                   <div className="grow">
                     <div className="line">
                       <strong>{card.patientName}</strong>
-                      <StatusBadge>
-                        {formatPaymentLabel(card.paymentType, card.medicalAidScheme)}
-                      </StatusBadge>
                       {sick && <StatusBadge tone="success">{sick}</StatusBadge>}
                       {script && <StatusBadge tone="warning">{script}</StatusBadge>}
                     </div>
                     <small>
                       {card.clinicianName}
                       {card.clinicianHpcsa ? ` · HPCSA ${card.clinicianHpcsa}` : ""}
-                      {" · "}Tariff {card.tariffCode ?? "—"}
-                      {" · "}ICD-10 {card.icd10Code ?? "—"}
                     </small>
-                    {card.followUpReminder && (
-                      <small>Follow-up: {card.followUpReminder}</small>
-                    )}
                   </div>
                   <div className="actions">
+                    <button
+                      type="button"
+                      onClick={() => void completeCheckoutHandoff(card.id)}
+                    >
+                      Complete Checkout
+                    </button>
                     {pmsEnabled && (
                       <button
                         type="button"
@@ -687,37 +616,66 @@ export default function TodayView({ model }: { model: Dashboard }) {
                         {`Copy for ${pmsLabel}`}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      disabled={busyKey === `receipt-handoff-${card.id}`}
-                      title={`Issues a cash receipt (${formatZar(card.amountZar ?? defaultFee)})`}
-                      onClick={() =>
-                        void issueReceipt({
-                          key: `receipt-handoff-${card.id}`,
-                          patientName: card.patientName,
-                          phone: card.patientPhoneE164,
-                          amountZar: card.amountZar ?? defaultFee,
-                        })
-                      }
-                    >
-                      Issue Receipt
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void completeCheckoutHandoff(card.id)}
-                    >
-                      Complete Checkout
-                    </button>
+                    <OverflowMenu>
+                      <button
+                        type="button"
+                        disabled={busyKey === `receipt-handoff-${card.id}`}
+                        title={`Issues a cash receipt (${formatZar(card.amountZar ?? defaultFee)})`}
+                        onClick={() =>
+                          void issueReceipt({
+                            key: `receipt-handoff-${card.id}`,
+                            patientName: card.patientName,
+                            phone: card.patientPhoneE164,
+                            amountZar: card.amountZar ?? defaultFee,
+                          })
+                        }
+                      >
+                        Issue Receipt
+                      </button>
+                      {invoiceSenderEnabled && (
+                        <button
+                          type="button"
+                          disabled={busyKey === `invoice-handoff-${card.id}`}
+                          title="Sends a neutral billing statement — no clinical details"
+                          onClick={() => void sendInvoice(invoicePayload())}
+                        >
+                          Send Invoice
+                        </button>
+                      )}
+                      {invoiceSenderEnabled && activeInvoiceChannel === "both" && (
+                        <button
+                          type="button"
+                          disabled={busyKey === `invoice-handoff-${card.id}`}
+                          onClick={() => void sendInvoice(invoicePayload("email"))}
+                        >
+                          Email Invoice
+                        </button>
+                      )}
+                      {dispatch && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              window.location.href = dispatch.payload.mailtoUrl;
+                            }}
+                          >
+                            Send to {dispatch.pharmacy.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyText(
+                                dispatch.payload.copyHeaderText,
+                                "Dispatch header copied.",
+                              )
+                            }
+                          >
+                            Copy Dispatch Header
+                          </button>
+                        </>
+                      )}
+                    </OverflowMenu>
                   </div>
-                  {card.scriptStatus !== "none" && (
-                    <PharmacyDispatch
-                      card={card}
-                      patient={patient}
-                      clinicName={clinicName}
-                      practicePhone={practicePhone}
-                      copyText={copyText}
-                    />
-                  )}
                 </div>
               );
             })}
@@ -750,64 +708,67 @@ export default function TodayView({ model }: { model: Dashboard }) {
                       <StatusBadge tone={w.status === "waiting" ? "warning" : ""}>
                         {titleCase(w.status)}
                       </StatusBadge>
-                      <StatusBadge tone={w.priority === "urgent_triage" ? "danger" : ""}>
-                        {PRIORITY_LABELS[w.priority]}
-                      </StatusBadge>
-                      <StatusBadge>
-                        {formatPaymentLabel(w.payment_type, w.medical_aid_scheme)}
-                      </StatusBadge>
+                      {w.priority === "urgent_triage" && (
+                        <StatusBadge tone="danger">{PRIORITY_LABELS[w.priority]}</StatusBadge>
+                      )}
                     </div>
-                    <small>{w.patient_phone_e164} · Walk-in</small>
+                    <small>
+                      {w.patient_phone_e164} · Walk-in ·{" "}
+                      {formatPaymentLabel(w.payment_type, w.medical_aid_scheme)}
+                    </small>
                   </div>
                   <div className="actions">
-                    {w.status === "waiting" && (
+                    {w.status === "waiting" ? (
                       <button type="button" onClick={() => void updateWalkIn(w.id, "in_consult")}>
                         Start Consult
                       </button>
+                    ) : (
+                      <button type="button" onClick={() => void updateWalkIn(w.id, "done")}>
+                        Done
+                      </button>
                     )}
-                    <button type="button" onClick={() => void updateWalkIn(w.id, "done")}>
-                      Done
-                    </button>
-                    <button type="button" onClick={() => void updateWalkIn(w.id, "left")}>
-                      Left
-                    </button>
-                    {pmsEnabled && (
+                    <OverflowMenu>
+                      <button type="button" onClick={() => void updateWalkIn(w.id, "left")}>
+                        Left
+                      </button>
+                      {pmsEnabled && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyForPms({
+                              patientName: w.patient_name,
+                              phoneE164: w.patient_phone_e164,
+                              paymentType: w.payment_type,
+                              medicalAidScheme: w.medical_aid_scheme,
+                              visitLabel: `Walk-in (${PRIORITY_LABELS[w.priority]})`,
+                              slotLabelSast: formatLocalSast(w.checked_in_at),
+                              source: "walk_in",
+                            })
+                          }
+                        >
+                          {`Copy for ${pmsLabel}`}
+                        </button>
+                      )}
                       <button
                         type="button"
+                        disabled={busyKey === `receipt-walk-${w.id}`}
                         onClick={() =>
-                          void copyForPms({
+                          void issueReceipt({
+                            key: `receipt-walk-${w.id}`,
                             patientName: w.patient_name,
-                            phoneE164: w.patient_phone_e164,
-                            paymentType: w.payment_type,
-                            medicalAidScheme: w.medical_aid_scheme,
-                            visitLabel: `Walk-in (${PRIORITY_LABELS[w.priority]})`,
-                            slotLabelSast: formatLocalSast(w.checked_in_at),
-                            source: "walk_in",
+                            phone: w.patient_phone_e164,
+                            walkInId: w.id,
                           })
                         }
                       >
-                        {`Copy for ${pmsLabel}`}
+                        Issue Receipt
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busyKey === `receipt-walk-${w.id}`}
-                      onClick={() =>
-                        void issueReceipt({
-                          key: `receipt-walk-${w.id}`,
-                          patientName: w.patient_name,
-                          phone: w.patient_phone_e164,
-                          walkInId: w.id,
-                        })
-                      }
-                    >
-                      Issue Receipt
-                    </button>
-                    {clinician && (
-                      <button type="button" onClick={() => openScripts(patient)}>
-                        Script / Cert
-                      </button>
-                    )}
+                      {clinician && (
+                        <button type="button" onClick={() => openScripts(patient)}>
+                          Script / Cert
+                        </button>
+                      )}
+                    </OverflowMenu>
                   </div>
                 </div>
               );
@@ -843,9 +804,6 @@ export default function TodayView({ model }: { model: Dashboard }) {
                         {titleCase(cb.status)}
                       </StatusBadge>
                       {overdue && <StatusBadge tone="danger">SLA Overdue</StatusBadge>}
-                      {cb.urgency_flag === "medication_staff_only" && (
-                        <StatusBadge tone="warning">Medication — Staff Only</StatusBadge>
-                      )}
                     </div>
                     <small>
                       {cb.caller_phone_e164} · {titleCase(cb.request_type)} · Due{" "}
@@ -871,27 +829,41 @@ export default function TodayView({ model }: { model: Dashboard }) {
                         Contacted
                       </button>
                     )}
-                    <button type="button" onClick={() => void sendWhatsAppFollowup(cb.id)}>
-                      Neutral WhatsApp
-                    </button>
-                    {pmsEnabled && (
+                    <OverflowMenu>
+                      <button type="button" onClick={() => void sendWhatsAppFollowup(cb.id)}>
+                        Neutral WhatsApp
+                      </button>
+                      {pmsEnabled && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyForPms({
+                              patientName: cb.caller_name ?? "Unnamed Caller",
+                              phoneE164: cb.caller_phone_e164,
+                              paymentType: cb.payment_type,
+                              medicalAidScheme: cb.medical_aid_scheme,
+                              visitLabel: `Callback — ${titleCase(cb.request_type)}`,
+                              slotLabelSast: cb.preferred_window,
+                              source: cb.source,
+                            })
+                          }
+                        >
+                          {`Copy for ${pmsLabel}`}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() =>
-                          void copyForPms({
-                            patientName: cb.caller_name ?? "Unnamed Caller",
-                            phoneE164: cb.caller_phone_e164,
-                            paymentType: cb.payment_type,
-                            medicalAidScheme: cb.medical_aid_scheme,
-                            visitLabel: `Callback — ${titleCase(cb.request_type)}`,
-                            slotLabelSast: cb.preferred_window,
-                            source: cb.source,
-                          })
-                        }
+                        onClick={() => void updateCallback(cb.id, { status: "confirmed_visit" })}
                       >
-                        {`Copy for ${pmsLabel}`}
+                        Confirmed Visit
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => void updateCallback(cb.id, { status: "closed" })}
+                      >
+                        Close
+                      </button>
+                    </OverflowMenu>
                   </div>
                 </div>
               );

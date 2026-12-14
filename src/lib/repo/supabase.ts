@@ -681,6 +681,9 @@ export class SupabaseRepository implements MokaRepository {
     if (patch.defaultConsultFeeZar !== undefined) {
       updatePayload.default_consult_fee_zar = patch.defaultConsultFeeZar;
     }
+    // patch.hasInvoiceSender / patch.invoiceSenderChannel are intentionally NOT written yet:
+    // the `has_invoice_sender` / `invoice_sender_channel` columns need a SQL migration first
+    // (Phase-1-safe: live Supabase keeps working, the toggle is sandbox-only until then).
 
     const { data, error } = await this.client
       .from("clinics")

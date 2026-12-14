@@ -16,6 +16,7 @@ import type {
   CreateCheckoutHandoffInput,
 } from "@/lib/clinical/checkout-handoff";
 import type { PreferredPharmacy } from "@/lib/clinical/sa-pharmacies";
+import type { InvoiceChannel } from "@/lib/billing/invoice-sender";
 import {
   getVisibleNavTabs,
   type DashboardTabKey,
@@ -207,6 +208,9 @@ export default function useDashboard() {
   // Settings form state
   const [bookingMode, setBookingMode] = useState<BookingMode>("direct_booking");
   const [hasVoiceAi, setHasVoiceAi] = useState(true);
+  const [hasInvoiceSender, setHasInvoiceSender] = useState(false);
+  const [invoiceSenderChannel, setInvoiceSenderChannel] =
+    useState<InvoiceChannel>("whatsapp");
   const [slaMinutes, setSlaMinutes] = useState(60);
   const [transferNumber, setTransferNumber] = useState("");
   const [pmsPreset, setPmsPreset] = useState<PmsPresetId>("vericlaim");
@@ -254,6 +258,7 @@ export default function useDashboard() {
   const [rcDescription, setRcDescription] = useState("Consultation fee");
   const [rcAmount, setRcAmount] = useState<string | null>(null);
   const [rcMethod, setRcMethod] = useState<ReceiptPaymentMethod>("cash");
+  const [rcSendInvoice, setRcSendInvoice] = useState(true);
 
   const [activeModal, setActiveModal] = useState<DashboardModal>(null);
   /** Legacy boolean modal API (walk-in modal) for callers not yet migrated. */
@@ -445,6 +450,10 @@ export default function useDashboard() {
 
         setBookingMode(setJson.clinic.booking_mode);
         setHasVoiceAi(setJson.clinic.has_voice_ai);
+        setHasInvoiceSender(setJson.clinic.has_invoice_sender ?? false);
+        setInvoiceSenderChannel(
+          setJson.clinic.invoice_sender_channel ?? "whatsapp",
+        );
         setSlaMinutes(setJson.clinic.default_callback_sla_minutes);
         setTransferNumber(setJson.clinic.direct_transfer_number_e164 ?? "");
         setPmsPreset(resolvePmsPreset(setJson.clinic.pms_name).id);
@@ -848,16 +857,106 @@ export default function useDashboard() {
     });
     setBusyKey(null);
     if (r.ok && r.json.receipt) {
-      flash(
-        `Receipt ${r.json.receipt.receipt_number} issued — ${formatZar(r.json.receipt.amount_zar)}.`,
-      );
+      const receipt = r.json.receipt;
       setRcName("");
       setRcPhone("");
       setRcAmount(null);
-      void refresh();
+      if (invoiceSenderEnabled && rcSendInvoice) {
+        // sendInvoice flashes its own confirmation (or fails with a clear error).
+        const sent = await sendInvoice({
+          key: `invoice-${receipt.id}`,
+          invoiceNumber: receipt.receipt_number,
+          patientName: receipt.patient_name,
+          patientPhoneE164: receipt.patient_phone_e164,
+          description: receipt.description,
+          amountZar: receipt.amount_zar,
+          paymentMethod: receipt.payment_method,
+        });
+        setActiveModal(null);
+        if (!sent) {
+          fail(
+            `Receipt ${receipt.receipt_number} issued, but the invoice could not be sent. Use Send Invoice from the ledger to retry.`,
+          );
+        }
+        void refresh();
+      } else {
+        flash(
+          `Receipt ${receipt.receipt_number} issued — ${formatZar(receipt.amount_zar)}.`,
+        );
+        void refresh();
+      }
     } else {
       fail(r.json.error ?? "Could not issue receipt.");
     }
+  }
+
+  // ---- Invoice Sender ----------------------------------------------------
+
+  async function sendInvoice(opts: {
+    key: string;
+    invoiceNumber?: string;
+    patientName: string;
+    patientPhoneE164?: string | null;
+    patientEmail?: string | null;
+    description?: string;
+    amountZar: number;
+    paymentMethod?: string | null;
+    tariffCode?: string | null;
+    channel?: "whatsapp" | "email";
+  }): Promise<boolean> {
+    const phone = opts.patientPhoneE164?.trim() ?? "";
+    const hasValidPhone = /^\+\d{9,15}$/.test(phone);
+    const chosenChannel: "whatsapp" | "email" =
+      opts.channel ??
+      (activeInvoiceChannel === "email"
+        ? "email"
+        : hasValidPhone
+          ? "whatsapp"
+          : "email");
+    setBusyKey(opts.key);
+    const r = await call<{
+      invoiceNumber: string;
+      dryRun: boolean;
+      mailtoUrl: string;
+      text: string;
+    }>("/api/invoices/send", "POST", {
+      invoiceNumber: opts.invoiceNumber,
+      patientName: opts.patientName,
+      patientPhoneE164: opts.patientPhoneE164 ?? null,
+      patientEmail: opts.patientEmail ?? null,
+      description: opts.description ?? "Consultation fee",
+      amountZar: opts.amountZar,
+      paymentMethod: opts.paymentMethod ?? null,
+      tariffCode: opts.tariffCode ?? null,
+      channel: chosenChannel,
+    });
+    setBusyKey(null);
+    if (!r.ok) {
+      fail(r.json.error ?? "Could not send invoice.");
+      return false;
+    }
+    if (chosenChannel === "whatsapp") {
+      flash(
+        `Neutral invoice ${r.json.invoiceNumber ?? ""} sent via WhatsApp${r.json.dryRun ? " (sandbox dry-run)" : ""}.`,
+      );
+    } else {
+      if (r.json.text) {
+        try {
+          await navigator.clipboard.writeText(r.json.text);
+        } catch {
+          // Clipboard blocked — the mailto: body still carries the statement.
+        }
+      }
+      if (r.json.mailtoUrl) {
+        // mailto: hands off to the default mail client without leaving the app.
+        window.location.href = r.json.mailtoUrl;
+      }
+      flash(
+        `Invoice ${r.json.invoiceNumber ?? ""} ready for email (statement copied).`,
+      );
+    }
+    void refresh();
+    return true;
   }
 
   // ---- Walk-ins ----------------------------------------------------------
@@ -1026,6 +1125,8 @@ export default function useDashboard() {
     const r = await call("/api/clinic/settings", "PATCH", {
       bookingMode,
       hasVoiceAi,
+      hasInvoiceSender,
+      invoiceSenderChannel,
       defaultCallbackSlaMinutes: Number(slaMinutes),
       directTransferNumberE164: transferNumber.trim() || null,
       pmsName: pmsPreset === "none" ? NONE_PMS_NAME : pmsName.trim() || "VeriClaim",
@@ -1043,6 +1144,24 @@ export default function useDashboard() {
           : (r.json.error ?? "Could not save settings."),
       );
     }
+  }
+
+  async function toggleInvoiceSenderQuick(next: boolean): Promise<boolean> {
+    const r = await call("/api/clinic/settings", "PATCH", {
+      hasInvoiceSender: next,
+    });
+    if (r.ok) {
+      setHasInvoiceSender(next);
+      await loadAll(false);
+      flash(next ? "Invoice Sender enabled." : "Invoice Sender turned off.");
+      return true;
+    }
+    fail(
+      r.status === 403
+        ? "Access denied (403). Only the owner or admin can change Invoice Sender."
+        : (r.json.error ?? "Could not update Invoice Sender."),
+    );
+    return false;
   }
 
   async function runEscalationSweep() {
@@ -1079,6 +1198,9 @@ export default function useDashboard() {
     appointments.filter((a) => a.status === "completed").length +
     checkoutHandoffs.filter((h) => h.status === "completed").length;
   const defaultFee = clinic?.default_consult_fee_zar ?? 0;
+  const invoiceSenderEnabled = Boolean(clinic?.has_invoice_sender);
+  const activeInvoiceChannel: InvoiceChannel =
+    clinic?.invoice_sender_channel ?? "whatsapp";
   return {
     clinicId,
     activeModal,
@@ -1117,6 +1239,16 @@ export default function useDashboard() {
     setBookingMode,
     hasVoiceAi,
     setHasVoiceAi,
+    hasInvoiceSender,
+    setHasInvoiceSender,
+    invoiceSenderChannel,
+    setInvoiceSenderChannel,
+    invoiceSenderEnabled,
+    activeInvoiceChannel,
+    toggleInvoiceSenderQuick,
+    rcSendInvoice,
+    setRcSendInvoice,
+    sendInvoice,
     slaMinutes,
     setSlaMinutes,
     transferNumber,

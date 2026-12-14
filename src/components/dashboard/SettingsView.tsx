@@ -58,6 +58,10 @@ export default function SettingsView({ model }: { model: Dashboard }) {
     setBookingMode,
     hasVoiceAi,
     setHasVoiceAi,
+    hasInvoiceSender,
+    setHasInvoiceSender,
+    invoiceSenderChannel,
+    setInvoiceSenderChannel,
     slaMinutes,
     setSlaMinutes,
     transferNumber,
@@ -148,6 +152,35 @@ export default function SettingsView({ model }: { model: Dashboard }) {
                 onChange={(e) => setHasVoiceAi(e.target.checked)}
               />
             </SettingsRow>
+            <SettingsRow
+              label="Invoice Sender"
+              hint="Allow reception to send neutral WhatsApp or email invoices from Checkout & Receipts"
+            >
+              <Toggle
+                checked={hasInvoiceSender}
+                onChange={(e) => setHasInvoiceSender(e.target.checked)}
+              />
+            </SettingsRow>
+            {hasInvoiceSender && (
+              <SettingsRow
+                label="Invoice delivery channel"
+                hint="Neutral billing summary only — zero clinical notes or diagnoses"
+              >
+                <Select
+                  id="invoiceChannel"
+                  value={invoiceSenderChannel}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === "whatsapp" || v === "email" || v === "both")
+                      setInvoiceSenderChannel(v);
+                  }}
+                >
+                  <option value="whatsapp">WhatsApp text (neutral)</option>
+                  <option value="email">Email (mailto: handoff)</option>
+                  <option value="both">WhatsApp text &amp; Email</option>
+                </Select>
+              </SettingsRow>
+            )}
             <SettingsRow label="Callback SLA (minutes)">
               <Input
                 id="sla"

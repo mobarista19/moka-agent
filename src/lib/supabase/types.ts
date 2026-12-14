@@ -56,6 +56,8 @@ export type ClinicRow = {
   pms_name: string;
   pms_portal_url: string | null;
   default_consult_fee_zar: number;
+  has_invoice_sender?: boolean;
+  invoice_sender_channel?: "whatsapp" | "email" | "both";
   created_at: string;
   updated_at: string;
 };
