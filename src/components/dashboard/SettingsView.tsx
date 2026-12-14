@@ -1,20 +1,57 @@
+"use client";
+import { useState } from "react";
 import {
   Input,
   Select,
+  Textarea,
   Toggle,
+  Button,
+  StatusBadge,
   SettingsSection,
   SettingsGroup,
   SettingsRow,
 } from "@/components/ui";
 import {
+  DEFAULT_PMS_CLIPBOARD_TEMPLATE,
+  SA_PMS_PRESETS,
+  type PmsPresetId,
+} from "@/lib/pms/adapter";
+import {
+  MEMBER_ROLES,
+  canManageTeam,
+  canSaveClinicSettings,
+  isClinicianRole,
+  isMemberRole,
+} from "@/lib/staff/profiles";
+import {
   type Dashboard,
   formatLocalSast,
   type BookingMode,
 } from "./useDashboard";
+
+const PMS_PRESET_LIST = Object.values(SA_PMS_PRESETS);
+const TEMPLATE_TOKENS =
+  "{{patientName}} {{phone}} {{payment}} {{visit}} {{time}} {{source}} {{tariff}} {{icd10}} {{sickNote}} {{script}} {{followUp}} {{pmsName}}";
+
+function isPresetId(value: string): value is PmsPresetId {
+  return value in SA_PMS_PRESETS;
+}
+
+const ROLE_LABELS = {
+  owner: "Owner",
+  clinician: "Clinician",
+  reception: "Reception",
+  admin: "Admin",
+} as const;
+
 export default function SettingsView({ model }: { model: Dashboard }) {
   const {
     role,
     clinic,
+    staffProfiles,
+    activeStaffId,
+    addStaffMember,
+    toggleStaffMember,
     auditEvents,
     whatsappMessages,
     bookingMode,
@@ -25,26 +62,74 @@ export default function SettingsView({ model }: { model: Dashboard }) {
     setSlaMinutes,
     transferNumber,
     setTransferNumber,
+    pmsPreset,
+    selectPmsPreset,
     pmsName,
     setPmsName,
     pmsPortalUrl,
     setPmsPortalUrl,
+    customPmsTemplate,
+    setCustomPmsTemplate,
     consultFee,
     setConsultFee,
     saveSettings,
   } = model;
+
+  // Add-staff form + per-row busy state.
+  const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [busyStaffId, setBusyStaffId] = useState<string | null>(null);
+  const [sName, setSName] = useState("");
+  const [sRole, setSRole] = useState<(typeof MEMBER_ROLES)[number]>("reception");
+  const [sTitle, setSTitle] = useState("");
+  const [sHpcsa, setSHpcsa] = useState("");
+  const [sBhf, setSBhf] = useState("");
+
+  const canManage = canManageTeam(role);
+  const preset = SA_PMS_PRESETS[pmsPreset];
+  // Label for in-form copy: follows the preset currently chosen in the form.
+  const presetLabel =
+    pmsPreset === "custom" ? pmsName.trim() || "your PMS" : preset.name;
+
+  async function submitStaff(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    const clinician = isClinicianRole(sRole);
+    const ok = await addStaffMember({
+      name: sName.trim(),
+      role: sRole,
+      title: sTitle.trim() || undefined,
+      hpcsaNumber: clinician ? sHpcsa.trim() || null : null,
+      bhfNumber: clinician ? sBhf.trim() || null : null,
+    });
+    setSaving(false);
+    if (ok) {
+      setSName("");
+      setSTitle("");
+      setSHpcsa("");
+      setSBhf("");
+      setSRole("reception");
+      setAdding(false);
+    }
+  }
+
+  async function toggleStaff(id: string, isActive: boolean) {
+    setBusyStaffId(id);
+    await toggleStaffMember(id, isActive);
+    setBusyStaffId(null);
+  }
+
   return (
     <div className="settings">
       <form id="settings" onSubmit={saveSettings}>
-        {role === "reception" && (
+        {!canSaveClinicSettings(role) && (
           <p className="notice danger">
-            Owner only. Reception cannot save settings (403).
+            Owner or admin only — reception cannot save settings (403).
           </p>
         )}
         <SettingsSection title="Packages & Booking Mode">
           <SettingsGroup>
             <SettingsRow label="Booking mode">
-              {" "}
               <Select
                 id="bookingMode"
                 value={bookingMode}
@@ -58,14 +143,12 @@ export default function SettingsView({ model }: { model: Dashboard }) {
               label="Voice AI Add-on"
               hint="Switch off for Base WhatsApp Reception only"
             >
-              {" "}
               <Toggle
                 checked={hasVoiceAi}
                 onChange={(e) => setHasVoiceAi(e.target.checked)}
               />
             </SettingsRow>
             <SettingsRow label="Callback SLA (minutes)">
-              {" "}
               <Input
                 id="sla"
                 type="number"
@@ -79,7 +162,6 @@ export default function SettingsView({ model }: { model: Dashboard }) {
               label="Direct staff transfer number"
               hint={<>Must differ from {clinic?.twilio_number_e164}</>}
             >
-              {" "}
               <Input
                 id="transfer"
                 type="tel"
@@ -89,29 +171,60 @@ export default function SettingsView({ model }: { model: Dashboard }) {
             </SettingsRow>
           </SettingsGroup>
         </SettingsSection>
-        <SettingsSection title="VeriClaim Quick-Bridge & Fees">
+
+        <SettingsSection title="Multi-PMS Bridge & Fees">
           <SettingsGroup>
-            <SettingsRow label="PMS name">
-              {" "}
-              <Input
-                id="pmsName"
-                value={pmsName}
-                onChange={(e) => setPmsName(e.target.value)}
-                placeholder="VeriClaim"
-              />
+            <SettingsRow label="PMS preset">
+              <Select
+                id="pmsPreset"
+                value={pmsPreset}
+                onChange={(e) => {
+                  if (isPresetId(e.target.value)) selectPmsPreset(e.target.value);
+                }}
+              >
+                {PMS_PRESET_LIST.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
             </SettingsRow>
-            <SettingsRow label="PMS portal URL">
-              {" "}
-              <Input
-                id="pmsUrl"
-                type="url"
-                value={pmsPortalUrl}
-                onChange={(e) => setPmsPortalUrl(e.target.value)}
-                placeholder="https://www.vericlaim.co.za"
-              />
-            </SettingsRow>
+
+            {pmsPreset === "custom" && (
+              <>
+                <SettingsRow label="PMS name">
+                  <Input
+                    id="pmsName"
+                    value={pmsName}
+                    onChange={(e) => setPmsName(e.target.value)}
+                    placeholder="Your PMS name"
+                  />
+                </SettingsRow>
+                <SettingsRow label="PMS portal URL">
+                  <Input
+                    id="pmsUrl"
+                    type="url"
+                    value={pmsPortalUrl}
+                    onChange={(e) => setPmsPortalUrl(e.target.value)}
+                    placeholder="https://"
+                  />
+                </SettingsRow>
+              </>
+            )}
+
+            {pmsPreset !== "none" && pmsPreset !== "custom" && (
+              <SettingsRow label="PMS portal URL" hint={preset.description}>
+                <Input
+                  id="pmsUrl"
+                  type="url"
+                  value={pmsPortalUrl}
+                  onChange={(e) => setPmsPortalUrl(e.target.value)}
+                  placeholder={preset.portalUrl ?? "https://"}
+                />
+              </SettingsRow>
+            )}
+
             <SettingsRow label="Default consultation fee (ZAR)">
-              {" "}
               <Input
                 id="fee"
                 type="number"
@@ -122,19 +235,201 @@ export default function SettingsView({ model }: { model: Dashboard }) {
               />
             </SettingsRow>
           </SettingsGroup>
-          <p>
-            Level 1 · Open the portal from the sidebar and paste details with
-            Copy for VeriClaim. Nothing syncs automatically.
-          </p>
-          <p>
-            Level 2 · Direct integration requires partner API access from
-            technical@vericlaim.co.za.
-          </p>
+
+          {pmsPreset === "custom" && (
+            <div className="mt-4">
+              <label htmlFor="pmsTemplate">
+                Custom clipboard template (optional)
+                <small>
+                  Placeholders: <code>{TEMPLATE_TOKENS}</code>. Lines whose
+                  placeholders are all empty are dropped. Leave blank to use
+                  the default layout.
+                </small>
+              </label>
+              <Textarea
+                id="pmsTemplate"
+                rows={8}
+                className="font-mono text-sm"
+                value={customPmsTemplate}
+                placeholder={DEFAULT_PMS_CLIPBOARD_TEMPLATE}
+                onChange={(e) => setCustomPmsTemplate(e.target.value)}
+              />
+              <div className="line mt-2">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    setCustomPmsTemplate(DEFAULT_PMS_CLIPBOARD_TEMPLATE)
+                  }
+                >
+                  Start from default
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={!customPmsTemplate}
+                  onClick={() => setCustomPmsTemplate("")}
+                >
+                  Reset to default
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {pmsPreset === "none" ? (
+            <p className="info">
+              <strong>{SA_PMS_PRESETS.none.name}</strong> — Moka is your
+              front-desk system of record. The PMS quick-launch link and every
+              “Copy for …” button are hidden across the workspace. Nothing is
+              sent to an external system.
+            </p>
+          ) : (
+            <>
+              <p>
+                Level 1 · Open the portal from the sidebar and paste details
+                with Copy for {presetLabel}. Nothing syncs automatically.
+              </p>
+              <p>
+                Level 2 ·{" "}
+                {pmsPreset === "vericlaim"
+                  ? "Direct integration requires partner API access from technical@vericlaim.co.za."
+                  : `Direct integration requires partner API access from ${presetLabel}.`}
+              </p>
+            </>
+          )}
         </SettingsSection>
       </form>
+
+      <SettingsSection title="Team & Staff Profiles">
+        <SettingsGroup>
+          {staffProfiles.length === 0 && (
+            <p className="py-3">No staff profiles loaded yet.</p>
+          )}
+          {staffProfiles.map((s) => {
+            const isSelf = s.id === activeStaffId;
+            const credentials = [
+              s.hpcsaNumber ? `HPCSA ${s.hpcsaNumber}` : null,
+              s.bhfNumber ? `BHF ${s.bhfNumber}` : null,
+            ].filter((v): v is string => v !== null);
+            return (
+              <div key={s.id} className="op-row">
+                <div className="grow">
+                  <div className="line">
+                    <strong>{s.name}</strong>
+                    {isSelf && <small>(you)</small>}
+                  </div>
+                  <small>
+                    {ROLE_LABELS[s.role]} · {s.title}
+                    {isClinicianRole(s.role) && credentials.length > 0
+                      ? ` · ${credentials.join(" · ")}`
+                      : ""}
+                  </small>
+                </div>
+                <StatusBadge tone={s.isActive ? "success" : "warning"}>
+                  {s.isActive ? "Active" : "Inactive"}
+                </StatusBadge>
+                {canManage && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={
+                      busyStaffId === s.id || (isSelf && s.isActive)
+                    }
+                    title={
+                      isSelf && s.isActive
+                        ? "You cannot deactivate your own profile"
+                        : undefined
+                    }
+                    onClick={() => void toggleStaff(s.id, !s.isActive)}
+                  >
+                    {s.isActive ? "Deactivate" : "Activate"}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </SettingsGroup>
+
+        {canManage &&
+          (adding ? (
+            <form className="stack mt-4" onSubmit={submitStaff}>
+              <div className="pair">
+                <div>
+                  <label htmlFor="staff-name">Name</label>
+                  <Input
+                    id="staff-name"
+                    required
+                    value={sName}
+                    onChange={(e) => setSName(e.target.value)}
+                    placeholder="Thandi K."
+                  />
+                </div>
+                <div>
+                  <label htmlFor="staff-role">Role</label>
+                  <Select
+                    id="staff-role"
+                    value={sRole}
+                    onChange={(e) => {
+                      if (isMemberRole(e.target.value)) setSRole(e.target.value);
+                    }}
+                  >
+                    {MEMBER_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_LABELS[r]}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </div>
+              <div>
+                <label htmlFor="staff-title">Title (optional)</label>
+                <Input
+                  id="staff-title"
+                  value={sTitle}
+                  onChange={(e) => setSTitle(e.target.value)}
+                  placeholder="Reception"
+                />
+              </div>
+              {isClinicianRole(sRole) && (
+                <div className="pair">
+                  <div>
+                    <label htmlFor="staff-hpcsa">HPCSA number (optional)</label>
+                    <Input
+                      id="staff-hpcsa"
+                      value={sHpcsa}
+                      onChange={(e) => setSHpcsa(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="staff-bhf">BHF number (optional)</label>
+                    <Input
+                      id="staff-bhf"
+                      value={sBhf}
+                      onChange={(e) => setSBhf(e.target.value)}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="line">
+                <Button type="submit" disabled={saving || !sName.trim()}>
+                  Add staff member
+                </Button>
+                <Button variant="ghost" onClick={() => setAdding(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <div className="mt-4">
+              <Button variant="outline" onClick={() => setAdding(true)}>
+                + Add Staff Member
+              </Button>
+            </div>
+          ))}
+      </SettingsSection>
+
       <SettingsSection title="Diagnostics & Activity">
         <div className="font-mono text-sm">
-          {" "}
           <section>
             <h2>Zero-PII Audit Trail</h2>
             <p>
@@ -157,7 +452,7 @@ export default function SettingsView({ model }: { model: Dashboard }) {
               )}
             </ul>
           </section>
-        </div>{" "}
+        </div>
         <section>
           <h2>Recent WhatsApp Activity ({whatsappMessages.length})</h2>
           <ul>

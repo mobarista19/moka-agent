@@ -1,4 +1,4 @@
-import { TopBar, Breadcrumb, ThemeToggle } from "@/components/shell";
+import { TopBar, Breadcrumb, ThemeToggle, BrandMark } from "@/components/shell";
 import Link from "next/link";
 
 const packages = [
@@ -47,12 +47,15 @@ export default function Home() {
   return (
     <>
       <TopBar>
+        <Link href="/" className="brand-link" aria-label="Moka home">
+          <BrandMark />
+        </Link>
         <Breadcrumb title="Moka Agent" />
         <span className="sandbox">Fictional Sandbox Only</span>
         <ThemeToggle />
       </TopBar>
       <main className="launcher max-w-3xl mx-auto p-6">
-        <h1>Reception workspace</h1>
+        <h1 className="editorial-heading">Reception workspace</h1>
         <p>
           Manage appointments and callbacks, or test a patient’s journey with
           fictional data.

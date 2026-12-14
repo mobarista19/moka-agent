@@ -2,19 +2,35 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  formatForVericlaimClipboard,
+  formatForPmsClipboard,
+  isPmsEnabled,
+  resolvePmsPreset,
   SA_MEDICAL_AID_SCHEMES,
+  SA_PMS_PRESETS,
   sanitisePmsPortalUrl,
-  type VericlaimCopyInput,
+  type PmsCopyInput,
+  type PmsPresetId,
 } from "@/lib/pms/adapter";
+import type {
+  CheckoutHandoffCard,
+  CreateCheckoutHandoffInput,
+} from "@/lib/clinical/checkout-handoff";
+import type { PreferredPharmacy } from "@/lib/clinical/sa-pharmacies";
+import {
+  getVisibleNavTabs,
+  type DashboardTabKey,
+  type StaffProfile,
+} from "@/lib/staff/profiles";
 import type {
   AppointmentRow,
   AuditEventRow,
   BookingMode,
+  CallLogRow,
   CallbackRequestRow,
   CashReceiptRow,
   ClinicRow,
   GuardianRow,
+  MemberRole,
   PatientRow,
   ReceiptPaymentMethod,
   WalkInPriority,
@@ -23,18 +39,68 @@ import type {
 } from "@/lib/supabase/types";
 
 const SANDBOX_CLINICS = [
-  { id: "11111111-1111-4111-8111-111111111111", label: "Sandton Smile Dental" },
   { id: "22222222-2222-4222-8222-222222222222", label: "Soweto Family GP" },
+  { id: "11111111-1111-4111-8111-111111111111", label: "Sandton Smile Dental" },
 ] as const;
 
-type SandboxRole = "owner" | "reception";
-type TabKey =
-  | "callbacks"
-  | "appointments"
-  | "walkins"
-  | "patients"
-  | "receipts"
-  | "settings";
+type SandboxRole = MemberRole;
+type TabKey = DashboardTabKey;
+type DashboardModal = "walkin" | "patient" | "receipt" | null;
+
+const TAB_KEYS: readonly TabKey[] = [
+  "home",
+  "inbox",
+  "today",
+  "schedule",
+  "patients",
+  "scripts",
+  "notes",
+  "insights",
+  "settings",
+];
+const LEGACY_VIEW_ALIASES: Readonly<Record<string, TabKey>> = {
+  callbacks: "inbox",
+  appointments: "schedule",
+};
+
+function parseTabParam(value: string | null): TabKey | null {
+  if (!value) return null;
+  const alias = LEGACY_VIEW_ALIASES[value];
+  if (alias) return alias;
+  return (TAB_KEYS as readonly string[]).includes(value)
+    ? (value as TabKey)
+    : null;
+}
+
+const DEFAULT_STAFF_ID = "staff-gp-molefe";
+const SIDEBAR_STORAGE_KEY = "moka.sidebar.collapsed";
+const NONE_PMS_NAME = SA_PMS_PRESETS.none.name;
+
+function pmsTemplateKey(clinicId: string): string {
+  return `moka.pms.template.${clinicId}`;
+}
+
+function readStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Storage blocked (private mode etc.) — preference just won't persist.
+  }
+}
+
+/** Picks the clinic's first active owner, else its first active profile. */
+function pickDefaultStaff(profiles: readonly StaffProfile[]): StaffProfile | null {
+  const active = profiles.filter((p) => p.isActive);
+  return active.find((p) => p.role === "owner") ?? active[0] ?? null;
+}
 type NotesStatus = "idle" | "loading" | "ok" | "forbidden" | "error";
 
 type AppointmentWithService = AppointmentRow & { service_name?: string };
@@ -100,9 +166,27 @@ function formatZar(amount: number): string {
 
 export default function useDashboard() {
   const [clinicId, setClinicId] = useState<string>(SANDBOX_CLINICS[0].id);
-  const [role, setRole] = useState<SandboxRole>("owner");
-  const [tab, setTab] = useState<TabKey>("callbacks");
+  const [fallbackRole, setFallbackRole] = useState<MemberRole>("owner");
+  const [tab, setTab] = useState<TabKey>("home");
   const [clinic, setClinic] = useState<ClinicRow | null>(null);
+
+  // Staff roster & active profile
+  const [staffProfiles, setStaffProfiles] = useState<StaffProfile[]>([]);
+  const [activeStaffId, setActiveStaffId] = useState<string>(DEFAULT_STAFF_ID);
+  const activeStaff =
+    staffProfiles.find((p) => p.id === activeStaffId && p.isActive) ?? null;
+  const role: MemberRole = activeStaff?.role ?? fallbackRole;
+  const activeStaffHeaderId = activeStaff?.id ?? null;
+  const activeStaffHeaderName = activeStaff?.name ?? null;
+
+  // Checkout handoffs & call logs
+  const [checkoutHandoffs, setCheckoutHandoffs] = useState<
+    CheckoutHandoffCard[]
+  >([]);
+  const [callLogs, setCallLogs] = useState<CallLogRow[]>([]);
+
+  // Layout
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [callbacks, setCallbacks] = useState<CallbackRequestRow[]>([]);
   const [appointments, setAppointments] = useState<AppointmentWithService[]>(
     [],
@@ -125,8 +209,10 @@ export default function useDashboard() {
   const [hasVoiceAi, setHasVoiceAi] = useState(true);
   const [slaMinutes, setSlaMinutes] = useState(60);
   const [transferNumber, setTransferNumber] = useState("");
+  const [pmsPreset, setPmsPreset] = useState<PmsPresetId>("vericlaim");
   const [pmsName, setPmsName] = useState("VeriClaim");
   const [pmsPortalUrl, setPmsPortalUrl] = useState("");
+  const [customPmsTemplate, setCustomPmsTemplateState] = useState("");
   const [consultFee, setConsultFee] = useState(0);
 
   // Walk-in check-in form
@@ -145,6 +231,9 @@ export default function useDashboard() {
   const [pPay, setPPay] = useState<"cash" | "medical_aid">("cash");
   const [pScheme, setPScheme] = useState<string>(SA_MEDICAL_AID_SCHEMES[0]);
   const [pWhatsapp, setPWhatsapp] = useState(false);
+  const [pPharmName, setPPharmName] = useState("");
+  const [pPharmEmail, setPPharmEmail] = useState("");
+  const [pPharmPhone, setPPharmPhone] = useState("");
   const [gName, setGName] = useState("");
   const [gPhone, setGPhone] = useState("+27");
   const [gRelationship, setGRelationship] = useState("");
@@ -166,20 +255,61 @@ export default function useDashboard() {
   const [rcAmount, setRcAmount] = useState<string | null>(null);
   const [rcMethod, setRcMethod] = useState<ReceiptPaymentMethod>("cash");
 
-  const [modal, setModal] = useState(false);
+  const [activeModal, setActiveModal] = useState<DashboardModal>(null);
+  /** Legacy boolean modal API (walk-in modal) for callers not yet migrated. */
+  const modal = activeModal !== null;
+  const setModal = useCallback(
+    (open: boolean) => setActiveModal(open ? "walkin" : null),
+    [],
+  );
+
+  // Deep links (?clinic=..., ?view=...) and persisted sidebar state.
   useEffect(() => {
     const q = new URLSearchParams(location.search);
-    if (q.get("clinic") === "soweto-family-gp")
+    const clinicParam = q.get("clinic");
+    if (clinicParam === "sandton-smile-dental")
       setClinicId(SANDBOX_CLINICS[1].id);
-    if (q.get("view") === "appointments") setTab("appointments");
+    else if (clinicParam === "soweto-family-gp")
+      setClinicId(SANDBOX_CLINICS[0].id);
+    const view = parseTabParam(q.get("view"));
+    if (view) setTab(view);
+    setSidebarCollapsed(readStorage(SIDEBAR_STORAGE_KEY) === "1");
   }, []);
+
+  // Per-clinic custom PMS clipboard template.
+  useEffect(() => {
+    setCustomPmsTemplateState(readStorage(pmsTemplateKey(clinicId)) ?? "");
+  }, [clinicId]);
+
+  // Keep the active profile valid for the loaded clinic roster.
+  useEffect(() => {
+    if (staffProfiles.length === 0 || activeStaffId === "") return;
+    if (staffProfiles.some((p) => p.id === activeStaffId && p.isActive))
+      return;
+    const next = pickDefaultStaff(staffProfiles);
+    if (!next) return;
+    setActiveStaffId(next.id);
+    setFallbackRole(next.role);
+  }, [staffProfiles, activeStaffId]);
+
+  // Strict role gating: never leave a role on a tab it may not see.
+  useEffect(() => {
+    if (!getVisibleNavTabs(role).includes(tab)) setTab("home");
+  }, [role, tab]);
+
   const headers = useCallback(
-    () => ({
+    (): Record<string, string> => ({
       "Content-Type": "application/json",
       "x-sandbox-clinic-id": clinicId,
       "x-sandbox-role": role,
+      ...(activeStaffHeaderId && activeStaffHeaderName
+        ? {
+            "x-sandbox-staff-id": activeStaffHeaderId,
+            "x-sandbox-staff-name": activeStaffHeaderName,
+          }
+        : {}),
     }),
-    [clinicId, role],
+    [clinicId, role, activeStaffHeaderId, activeStaffHeaderName],
   );
 
   async function call<T extends object = Record<string, never>>(
@@ -214,7 +344,7 @@ export default function useDashboard() {
 
   function flash(message: string) {
     setError(null);
-    setModal(false);
+    setActiveModal(null);
     setBanner(message);
     window.setTimeout(
       () => setBanner((cur) => (cur === message ? null : cur)),
@@ -237,15 +367,26 @@ export default function useDashboard() {
         const patientsUrl = appliedSearchRef.current
           ? `/api/patients?q=${encodeURIComponent(appliedSearchRef.current)}`
           : "/api/patients";
-        const [cbRes, apptRes, settingsRes, walkRes, receiptRes, patientRes] =
-          await Promise.all([
-            fetch("/api/callbacks", { headers: headers() }),
-            fetch("/api/appointments", { headers: headers() }),
-            fetch("/api/clinic/settings", { headers: headers() }),
-            fetch("/api/walk-ins", { headers: headers() }),
-            fetch("/api/receipts", { headers: headers() }),
-            fetch(patientsUrl, { headers: headers() }),
-          ]);
+        const h = headers();
+        const [
+          cbRes,
+          apptRes,
+          settingsRes,
+          walkRes,
+          receiptRes,
+          patientRes,
+          staffRes,
+          handoffRes,
+        ] = await Promise.all([
+          fetch("/api/callbacks", { headers: h }),
+          fetch("/api/appointments", { headers: h }),
+          fetch("/api/clinic/settings", { headers: h }),
+          fetch("/api/walk-ins", { headers: h }),
+          fetch("/api/receipts", { headers: h }),
+          fetch(patientsUrl, { headers: h }),
+          fetch("/api/clinic/staff", { headers: h }),
+          fetch("/api/checkout-handoffs", { headers: h }),
+        ]);
         if (current !== request.current) return;
         if (!cbRes.ok || !apptRes.ok || !settingsRes.ok) {
           setError(
@@ -264,12 +405,27 @@ export default function useDashboard() {
           clinic: ClinicRow;
           auditEvents: AuditEventRow[];
           whatsappMessages: WhatsAppMessageRow[];
+          callLogs?: CallLogRow[];
         };
 
-        const [walk, ledger, directory] = await Promise.all([
-          walkRes.ok ? walkRes.json() : null,
-          receiptRes.ok ? receiptRes.json() : null,
-          patientRes.ok ? patientRes.json() : null,
+        const [walk, ledger, directory, roster, handoffs] = await Promise.all([
+          walkRes.ok
+            ? (walkRes.json() as Promise<{ walkIns?: WalkInQueueRow[] }>)
+            : null,
+          receiptRes.ok
+            ? (receiptRes.json() as Promise<{ receipts?: CashReceiptRow[] }>)
+            : null,
+          patientRes.ok
+            ? (patientRes.json() as Promise<{ patients?: PatientItem[] }>)
+            : null,
+          staffRes.ok
+            ? (staffRes.json() as Promise<{ staff?: StaffProfile[] }>)
+            : null,
+          handoffRes.ok
+            ? (handoffRes.json() as Promise<{
+                handoffs?: CheckoutHandoffCard[];
+              }>)
+            : null,
         ]);
         if (current !== request.current) return;
         setCallbacks(cbJson.callbacks);
@@ -277,7 +433,11 @@ export default function useDashboard() {
         setClinic(setJson.clinic);
         setAuditEvents(setJson.auditEvents);
         setWhatsappMessages(setJson.whatsappMessages);
+        setCallLogs(setJson.callLogs ?? []);
         setMode(cbJson.mode);
+        // Keep the last good roster if the staff endpoint hiccups.
+        if (roster?.staff) setStaffProfiles(roster.staff);
+        setCheckoutHandoffs(handoffs?.handoffs ?? []);
 
         setWalkIns(walk?.walkIns ?? []);
         setReceipts(ledger?.receipts ?? []);
@@ -287,6 +447,7 @@ export default function useDashboard() {
         setHasVoiceAi(setJson.clinic.has_voice_ai);
         setSlaMinutes(setJson.clinic.default_callback_sla_minutes);
         setTransferNumber(setJson.clinic.direct_transfer_number_e164 ?? "");
+        setPmsPreset(resolvePmsPreset(setJson.clinic.pms_name).id);
         setPmsName(setJson.clinic.pms_name);
         setPmsPortalUrl(setJson.clinic.pms_portal_url ?? "");
         setConsultFee(setJson.clinic.default_consult_fee_zar);
@@ -335,7 +496,7 @@ export default function useDashboard() {
     [headers],
   );
 
-  // Re-check notes whenever the selected patient, clinic or role changes.
+  // Re-check notes whenever the selected patient, clinic, role or staff changes.
   useEffect(() => {
     if (selectedPatient) void loadNotes(selectedPatient.id);
   }, [selectedPatient, loadNotes]);
@@ -346,6 +507,10 @@ export default function useDashboard() {
     setClinicId(nextClinicId);
     setLoading(true);
     setClinic(null);
+    setStaffProfiles([]);
+    setCheckoutHandoffs([]);
+    setCallLogs([]);
+    setActiveModal(null);
     setCallbacks([]);
     setPatients([]);
     setReceipts([]);
@@ -376,8 +541,102 @@ export default function useDashboard() {
     setNotes([]);
     setNotesStatus("idle");
     setRcAmount(null);
+    setPPharmName("");
+    setPPharmEmail("");
+    setPPharmPhone("");
     appliedSearchRef.current = "";
     setPatientSearch("");
+  }
+
+  // ---- Staff profiles & role gating ---------------------------------------
+
+  function clearNotesState() {
+    notesRequestRef.current += 1;
+    setNotes([]);
+    setVisitSummary("");
+    setFollowUpPlan("");
+    setNotesStatus(selectedPatient ? "loading" : "idle");
+    // If the identity actually changes, the notes effect re-runs with fresh
+    // headers and supersedes this request; otherwise this one resolves it.
+    if (selectedPatient) void loadNotes(selectedPatient.id);
+  }
+
+  function switchStaffProfile(staffId: string) {
+    const profile = staffProfiles.find((p) => p.id === staffId && p.isActive);
+    if (!profile) return;
+    clearNotesState();
+    setActiveStaffId(profile.id);
+    setFallbackRole(profile.role);
+    if (!getVisibleNavTabs(profile.role).includes(tab)) setTab("home");
+  }
+
+  /** Direct role override (legacy). Prefers an active profile with that role. */
+  function setRole(nextRole: MemberRole) {
+    const profile = staffProfiles.find(
+      (p) => p.role === nextRole && p.isActive,
+    );
+    clearNotesState();
+    setFallbackRole(nextRole);
+    setActiveStaffId(profile?.id ?? "");
+    if (!getVisibleNavTabs(nextRole).includes(tab)) setTab("home");
+  }
+
+  async function addStaffMember(input: {
+    name: string;
+    role: MemberRole;
+    title?: string;
+    hpcsaNumber?: string | null;
+    bhfNumber?: string | null;
+  }): Promise<boolean> {
+    const r = await call<{ staffProfile: StaffProfile }>(
+      "/api/clinic/staff",
+      "POST",
+      input,
+    );
+    if (r.ok) {
+      flash(`${r.json.staffProfile?.name ?? input.name.trim()} added to the team.`);
+      void refresh();
+      return true;
+    }
+    fail(
+      r.status === 403
+        ? "Access denied (403). Only the owner or admin can manage the team."
+        : (r.json.error ?? "Could not add staff member."),
+    );
+    return false;
+  }
+
+  async function toggleStaffMember(
+    staffId: string,
+    isActive: boolean,
+  ): Promise<boolean> {
+    const r = await call<{ staffProfile: StaffProfile }>(
+      "/api/clinic/staff",
+      "PATCH",
+      { staffId, isActive },
+    );
+    if (r.ok) {
+      const name = r.json.staffProfile?.name ?? "Staff member";
+      flash(`${name} ${isActive ? "reactivated" : "deactivated"}.`);
+      void refresh();
+      return true;
+    }
+    fail(
+      r.status === 403
+        ? "Access denied (403). Only the owner or admin can manage the team."
+        : (r.json.error ?? "Could not update staff member."),
+    );
+    return false;
+  }
+
+  // ---- Layout ------------------------------------------------------------
+
+  function toggleSidebarCollapsed() {
+    setSidebarCollapsed((cur) => {
+      const next = !cur;
+      writeStorage(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+      return next;
+    });
   }
 
   // ---- Callbacks ---------------------------------------------------------
@@ -449,15 +708,98 @@ export default function useDashboard() {
     void refresh();
   }
 
-  // ---- VeriClaim bridge --------------------------------------------------
+  // ---- PMS bridge --------------------------------------------------------
 
-  async function copyForVericlaim(input: VericlaimCopyInput) {
+  const pmsEnabled = isPmsEnabled(clinic?.pms_name);
+  const pmsLabel = clinic?.pms_name?.trim() || "VeriClaim";
+
+  function selectPmsPreset(presetId: PmsPresetId) {
+    setPmsPreset(presetId);
+    const preset = SA_PMS_PRESETS[presetId];
+    if (presetId === "custom") {
+      const presetNames = Object.values(SA_PMS_PRESETS).map((p) => p.name);
+      const presetUrls = Object.values(SA_PMS_PRESETS)
+        .map((p) => p.portalUrl)
+        .filter((u): u is string => Boolean(u));
+      setPmsName((cur) => (presetNames.includes(cur.trim()) ? "" : cur));
+      setPmsPortalUrl((cur) => (presetUrls.includes(cur.trim()) ? "" : cur));
+      return;
+    }
+    setPmsName(preset.name);
+    setPmsPortalUrl(preset.portalUrl ?? "");
+  }
+
+  function setCustomPmsTemplate(tpl: string) {
+    setCustomPmsTemplateState(tpl);
+    writeStorage(pmsTemplateKey(clinicId), tpl);
+  }
+
+  async function copyForPms(input: PmsCopyInput) {
+    if (!pmsEnabled) {
+      flash("PMS bridge is disabled (Moka Standalone).");
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(formatForVericlaimClipboard(input));
-      flash("Copied for VeriClaim!");
+      await navigator.clipboard.writeText(
+        formatForPmsClipboard(input, {
+          pmsName: pmsLabel,
+          customTemplate: customPmsTemplate,
+        }),
+      );
+      flash(`Copied for ${pmsLabel}!`);
     } catch {
       fail("Could not copy — your browser blocked clipboard access.");
     }
+  }
+
+  /** @deprecated Use copyForPms. */
+  const copyForVericlaim = copyForPms;
+
+  async function copyText(text: string, successMessage = "Copied to clipboard.") {
+    try {
+      await navigator.clipboard.writeText(text);
+      flash(successMessage);
+    } catch {
+      fail("Could not copy — your browser blocked clipboard access.");
+    }
+  }
+
+  // ---- Checkout handoffs -------------------------------------------------
+
+  async function createCheckoutHandoff(
+    input: CreateCheckoutHandoffInput,
+  ): Promise<CheckoutHandoffCard | null> {
+    const r = await call<{ handoff: CheckoutHandoffCard }>(
+      "/api/checkout-handoffs",
+      "POST",
+      input,
+    );
+    if (r.status === 201) {
+      flash("Pushed checkout summary to Reception.");
+      void refresh();
+      return r.json.handoff ?? null;
+    }
+    fail(
+      r.status === 403
+        ? "Access denied (403). Only clinicians can push a checkout summary."
+        : (r.json.error ?? "Could not push checkout summary."),
+    );
+    return null;
+  }
+
+  async function completeCheckoutHandoff(id: string): Promise<boolean> {
+    const r = await call<{ handoff: CheckoutHandoffCard }>(
+      `/api/checkout-handoffs/${encodeURIComponent(id)}`,
+      "PATCH",
+      { status: "completed" },
+    );
+    if (r.ok) {
+      flash("Checkout marked complete.");
+      void refresh();
+      return true;
+    }
+    fail(r.json.error ?? "Could not complete checkout.");
+    return false;
   }
 
   // ---- Receipts ----------------------------------------------------------
@@ -468,16 +810,18 @@ export default function useDashboard() {
     phone?: string | null;
     appointmentId?: string;
     walkInId?: string;
+    amountZar?: number | null;
   }) {
     if (!clinic) return;
     setBusyKey(opts.key);
+    const amountZar = opts.amountZar ?? clinic.default_consult_fee_zar;
     const r = await call<{ receipt: CashReceiptRow }>("/api/receipts", "POST", {
       patientName: opts.patientName,
       patientPhoneE164: opts.phone ?? null,
       appointmentId: opts.appointmentId ?? null,
       walkInId: opts.walkInId ?? null,
       description: "Consultation fee",
-      amountZar: clinic.default_consult_fee_zar,
+      amountZar,
       paymentMethod: "cash",
     });
     setBusyKey(null);
@@ -581,11 +925,17 @@ export default function useDashboard() {
       guardianRelationship: hasGuardianName
         ? gRelationship.trim() || null
         : null,
+      preferredPharmacyName: pPharmName.trim() || null,
+      preferredPharmacyEmail: pPharmEmail.trim() || null,
+      preferredPharmacyPhone: pPharmPhone.trim() || null,
     });
     if (r.ok) {
       flash(`${pName.trim()} saved to the patient directory.`);
       setPName("");
       setPPhone("+27");
+      setPPharmName("");
+      setPPharmEmail("");
+      setPPharmPhone("");
       setGName("");
       setGPhone("+27");
       setGRelationship("");
@@ -602,6 +952,45 @@ export default function useDashboard() {
     setVisitSummary("");
     setFollowUpPlan("");
     setSelectedPatient(p);
+  }
+
+  async function savePatientPreferredPharmacy(
+    patient: PatientItem,
+    pharmacy: PreferredPharmacy | null,
+  ): Promise<boolean> {
+    const r = await call<{ patient: PatientItem }>("/api/patients", "POST", {
+      fullName: patient.full_name,
+      phoneE164: patient.phone_e164,
+      preferredLanguage: patient.preferred_language,
+      paymentType: patient.payment_type,
+      medicalAidScheme: patient.medical_aid_scheme,
+      adminNotes: patient.admin_notes,
+      whatsappOptIn: patient.whatsapp_opt_in,
+      preferredPharmacyName: pharmacy ? pharmacy.name.trim() || null : null,
+      preferredPharmacyEmail: pharmacy ? pharmacy.email.trim() || null : null,
+      preferredPharmacyPhone: pharmacy ? pharmacy.phone?.trim() || null : null,
+    });
+    if (!r.ok) {
+      fail(r.json.error ?? "Could not update preferred pharmacy.");
+      return false;
+    }
+    flash(
+      pharmacy ? "Preferred pharmacy updated." : "Preferred pharmacy cleared.",
+    );
+    const updated = r.json.patient;
+    if (updated && selectedPatient?.id === updated.id)
+      setSelectedPatient(updated);
+    void refresh();
+    return true;
+  }
+
+  function openPatientInTab(
+    patient: PatientItem,
+    targetTab: "scripts" | "notes" | "patients",
+  ) {
+    selectPatient(patient);
+    setTab(getVisibleNavTabs(role).includes(targetTab) ? targetTab : "patients");
+    setError(null);
   }
 
   async function saveNote(e: React.FormEvent) {
@@ -639,17 +1028,18 @@ export default function useDashboard() {
       hasVoiceAi,
       defaultCallbackSlaMinutes: Number(slaMinutes),
       directTransferNumberE164: transferNumber.trim() || null,
-      pmsName: pmsName.trim() || "VeriClaim",
-      pmsPortalUrl: pmsPortalUrl.trim() || null,
+      pmsName: pmsPreset === "none" ? NONE_PMS_NAME : pmsName.trim() || "VeriClaim",
+      pmsPortalUrl: pmsPreset === "none" ? null : pmsPortalUrl.trim() || null,
       defaultConsultFeeZar: Number(consultFee),
     });
+    writeStorage(pmsTemplateKey(clinicId), customPmsTemplate);
     if (r.ok) {
       flash("Clinic settings saved.");
       void refresh();
     } else {
       fail(
         r.status === 403
-          ? "Access denied (403). Only the owner can save settings."
+          ? "Access denied (403). Only the owner or admin can save settings."
           : (r.json.error ?? "Could not save settings."),
       );
     }
@@ -670,18 +1060,46 @@ export default function useDashboard() {
     }
   }
 
-  const portalUrl = sanitisePmsPortalUrl(clinic?.pms_portal_url);
+  const portalUrl = pmsEnabled
+    ? sanitisePmsPortalUrl(clinic?.pms_portal_url)
+    : null;
+  const openCallbacksCount = callbacks.filter(
+    (c) =>
+      c.status === "new" || c.status === "claimed" || c.status === "escalated",
+  ).length;
+  const readyCheckoutCount = checkoutHandoffs.filter(
+    (h) => h.status === "ready",
+  ).length;
   const waitingCount = walkIns.filter((w) => w.status === "waiting").length;
+  const activeRoomsCount = walkIns.filter(
+    (w) => w.status === "waiting" || w.status === "in_consult",
+  ).length;
+  const todaySeenCount =
+    walkIns.filter((w) => w.status === "done").length +
+    appointments.filter((a) => a.status === "completed").length +
+    checkoutHandoffs.filter((h) => h.status === "completed").length;
   const defaultFee = clinic?.default_consult_fee_zar ?? 0;
   return {
     clinicId,
+    activeModal,
+    setActiveModal,
     modal,
     setModal,
     role,
     setRole,
+    staffProfiles,
+    activeStaffId,
+    activeStaff,
+    switchStaffProfile,
+    addStaffMember,
+    toggleStaffMember,
+    sidebarCollapsed,
+    toggleSidebarCollapsed,
     tab,
     setTab,
     clinic,
+    checkoutHandoffs,
+    callLogs,
     callbacks,
     appointments,
     walkIns,
@@ -703,8 +1121,12 @@ export default function useDashboard() {
     setSlaMinutes,
     transferNumber,
     setTransferNumber,
+    pmsPreset,
+    selectPmsPreset,
     pmsName,
     setPmsName,
+    customPmsTemplate,
+    setCustomPmsTemplate,
     pmsPortalUrl,
     setPmsPortalUrl,
     consultFee,
@@ -733,6 +1155,12 @@ export default function useDashboard() {
     setPScheme,
     pWhatsapp,
     setPWhatsapp,
+    pPharmName,
+    setPPharmName,
+    pPharmEmail,
+    setPPharmEmail,
+    pPharmPhone,
+    setPPharmPhone,
     gName,
     setGName,
     gPhone,
@@ -763,7 +1191,11 @@ export default function useDashboard() {
     sendWhatsAppFollowup,
     updateAppointment,
     sendReminders,
+    copyForPms,
     copyForVericlaim,
+    copyText,
+    createCheckoutHandoff,
+    completeCheckoutHandoff,
     issueReceipt,
     submitReceiptForm,
     submitWalkIn,
@@ -771,11 +1203,19 @@ export default function useDashboard() {
     searchPatients,
     submitPatient,
     selectPatient,
+    savePatientPreferredPharmacy,
+    openPatientInTab,
     saveNote,
     saveSettings,
     runEscalationSweep,
+    pmsEnabled,
+    pmsLabel,
     portalUrl,
+    openCallbacksCount,
+    readyCheckoutCount,
     waitingCount,
+    activeRoomsCount,
+    todaySeenCount,
     defaultFee,
     appliedSearchRef,
   };
@@ -790,4 +1230,14 @@ export {
   formatZar,
 };
 export { formatPaymentLabel } from "@/lib/pms/adapter";
-export type { SandboxRole, BookingMode, WalkInPriority, ReceiptPaymentMethod };
+export type {
+  SandboxRole,
+  TabKey,
+  DashboardModal,
+  AppointmentWithService,
+  PatientItem,
+  ClinicalNoteItem,
+  BookingMode,
+  WalkInPriority,
+  ReceiptPaymentMethod,
+};
