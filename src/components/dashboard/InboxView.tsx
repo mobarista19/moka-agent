@@ -2,18 +2,20 @@
 
 import { useEffect, useState } from "react";
 import { StatusBadge, TrafficDot } from "@/components/ui";
+import { IconInbox, IconMessage } from "@/components/icons";
 import type { CallbackRequestRow } from "@/lib/supabase/types";
 import {
   type Dashboard,
   formatLocalSast,
   formatPaymentLabel,
 } from "./useDashboard";
+import { PgCount, SourceTile } from "./PageBits";
 
 type Filter = "open" | "urgent" | "closed" | "all";
 
 const FILTERS: readonly (readonly [Filter, string])[] = [
   ["open", "Open"],
-  ["urgent", "Urgent / Overdue"],
+  ["urgent", "Urgent or overdue"],
   ["closed", "Closed"],
   ["all", "All"],
 ];
@@ -82,36 +84,45 @@ export default function InboxView({ model }: { model: Dashboard }) {
     memberId ? (staffProfiles.find((p) => p.id === memberId)?.name ?? null) : null;
 
   return (
-    <div>
-      <div className="filter-pills" role="group" aria-label="Inbox filter">
+    <div className="pg pg-inbox">
+      <div className="pg-tabs" role="group" aria-label="Inbox filter">
         {FILTERS.map(([key, name]) => (
           <button
             key={key}
             type="button"
-            className="filter-pill"
+            className="pg-tab"
             aria-pressed={filter === key}
             onClick={() => setFilter(key)}
           >
-            {name} · {counts[key]}
+            <span>{name}</span>
+            <PgCount n={counts[key]} alert={key === "urgent"} />
           </button>
         ))}
       </div>
 
       {visible.length === 0 ? (
-        <p className="empty">
-          {callbacks.length === 0
-            ? "No callback requests yet. Run a test in the simulator to create one."
-            : "No callbacks match this filter."}
-        </p>
+        <div className="pg-empty">
+          <span className="pg-tile pg-tile-lg tone-neutral" aria-hidden="true">
+            <IconInbox size={16} />
+          </span>
+          <p className="empty">
+            {callbacks.length === 0
+              ? "No callback requests yet. Run a test in the simulator to create one."
+              : "No callbacks match this filter."}
+          </p>
+        </div>
       ) : (
-        visible.map((cb) => {
+        <div className="pg-list">
+        {visible.map((cb) => {
           const resolved = isResolved(cb);
           const claim = cb.status === "new" || cb.status === "escalated";
           const overdue = isOverdue(cb, now);
           const assignee = staffName(cb.assigned_to_member_id);
           return (
             <div key={cb.id} className="op-row" style={{ flexWrap: "wrap" }}>
-              <TrafficDot tone={resolved ? "green" : "red"} />
+              <SourceTile source={cb.source}>
+                <TrafficDot tone={resolved ? "green" : "red"} />
+              </SourceTile>
               <div className="grow">
                 <div className="line">
                   <strong>{cb.caller_name ?? "Unnamed Caller"}</strong>
@@ -142,7 +153,8 @@ export default function InboxView({ model }: { model: Dashboard }) {
                 </small>
                 {cb.staff_note && (
                   <small className="staff-note" title="Handoff note from the WhatsApp assistant">
-                    {cb.staff_note}
+                    <IconMessage size={12} />
+                    <span>{cb.staff_note}</span>
                   </small>
                 )}
               </div>
@@ -209,7 +221,8 @@ export default function InboxView({ model }: { model: Dashboard }) {
               </div>
             </div>
           );
-        })
+        })}
+        </div>
       )}
     </div>
   );

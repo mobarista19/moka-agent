@@ -30,6 +30,7 @@ import {
   canViewPracticeNav,
 } from "@/lib/staff/profiles";
 import { SANDBOX_CLINICS, type Dashboard, type TabKey } from "./useDashboard";
+import { initials } from "./PageBits";
 
 type NavItem = {
   id: TabKey;
@@ -56,14 +57,6 @@ const ROLE_LABEL: Record<string, string> = {
   admin: "Practice admin",
   reception: "Reception",
 };
-
-function initials(name: string): string {
-  const parts = name
-    .replace(/^(Dr|Sr|Mr|Mrs|Ms)\.?\s+/i, "")
-    .split(/\s+/)
-    .filter(Boolean);
-  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
-}
 
 /** Small ring that fills to `pct` (0 to 100). */
 function Ring({ pct }: { pct: number }) {

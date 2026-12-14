@@ -221,13 +221,31 @@ export const BrailleSpinner = () => (
 );
 export const SettingsSection = ({
   title,
+  icon,
+  tone = "neutral",
   children,
-}: Content & { title: string }) => (
-  <section className="mb-8">
-    <h2>{title}</h2>
-    {children}
-  </section>
-);
+}: Content & {
+  title: string;
+  /** Optional icon: shows the section as a card with a coloured tile. */
+  icon?: ReactNode;
+  tone?: "green" | "violet" | "blue" | "orange" | "neutral";
+}) =>
+  icon ? (
+    <section className="mb-8 settings-card">
+      <div className="settings-card-head">
+        <span className={`pg-tile tone-${tone}`} aria-hidden="true">
+          {icon}
+        </span>
+        <h2>{title}</h2>
+      </div>
+      {children}
+    </section>
+  ) : (
+    <section className="mb-8">
+      <h2>{title}</h2>
+      {children}
+    </section>
+  );
 export const SettingsGroup = ({ children }: Content) => (
   <div className="divide-y border-y">{children}</div>
 );
