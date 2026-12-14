@@ -1,5 +1,6 @@
 "use client";
 import { OverflowMenu, StatusBadge, TrafficDot } from "@/components/ui";
+import { IconBell, IconSchedule } from "@/components/icons";
 import {
   type AppointmentWithService,
   type Dashboard,
@@ -7,6 +8,7 @@ import {
   formatPaymentLabel,
   formatZar,
 } from "./useDashboard";
+import { PgGroup, SourceTile } from "./PageBits";
 
 const SAST_TIME = new Intl.DateTimeFormat("en-ZA", {
   timeZone: "Africa/Johannesburg",
@@ -58,7 +60,9 @@ export default function ScheduleView({ model }: { model: Dashboard }) {
 
   const renderRow = (a: AppointmentWithService) => (
     <article key={a.id} className="op-row">
-      <TrafficDot tone={toneFor(a.status)} title={statusLabel(a.status)} />
+      <SourceTile source={a.source}>
+        <TrafficDot tone={toneFor(a.status)} title={statusLabel(a.status)} />
+      </SourceTile>
       <span className="op-time">{formatSastTime(a.starts_at)}</span>
       <div className="grow">
         <div className="line">
@@ -158,26 +162,36 @@ export default function ScheduleView({ model }: { model: Dashboard }) {
   );
 
   return (
-    <>
-      <p className="info">
-        Text-only WhatsApp reminders (clinic name &amp; time only — no WhatsApp
-        voice notes and zero clinical details). All times SAST.
+    <div className="pg pg-schedule">
+      <p className="info pg-note">
+        <span className="pg-tile tone-neutral" aria-hidden="true">
+          <IconBell size={13} />
+        </span>
+        <span>
+          Text-only WhatsApp reminders (clinic name &amp; time only — no
+          WhatsApp voice notes and zero clinical details). All times SAST.
+        </span>
       </p>
       {!appointments.length && (
-        <p className="empty">No appointments booked yet.</p>
+        <div className="pg-empty">
+          <span className="pg-tile pg-tile-lg tone-neutral" aria-hidden="true">
+            <IconSchedule size={16} />
+          </span>
+          <p className="empty">No appointments booked yet.</p>
+        </div>
       )}
       {upcoming.length > 0 && (
         <>
-          <div className="tl-group-header">Upcoming · {upcoming.length}</div>
-          {upcoming.map(renderRow)}
+          <PgGroup label="Upcoming" count={upcoming.length} />
+          <div className="pg-list">{upcoming.map(renderRow)}</div>
         </>
       )}
       {past.length > 0 && (
         <>
-          <div className="tl-group-header">Past · {past.length}</div>
-          {past.map(renderRow)}
+          <PgGroup label="Past" count={past.length} />
+          <div className="pg-list">{past.map(renderRow)}</div>
         </>
       )}
-    </>
+    </div>
   );
 }
