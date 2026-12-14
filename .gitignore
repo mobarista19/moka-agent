@@ -21,3 +21,9 @@ coverage/
 .vercel/
 supabase/.temp/
 supabase/.branches/
+
+# ICD-10 Master Industry Table files: licensed data, never commit
+*mit*.csv
+*MIT*.csv
+*MIT*.xls
+*MIT*.xlsx

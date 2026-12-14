@@ -241,3 +241,9 @@ export const IconGlobe = (p: IconProps) => (
     <path d="M2 8h12M8 2c1.6 1.7 2.4 3.7 2.4 6S9.6 12.3 8 14C6.4 12.3 5.6 10.3 5.6 8S6.4 3.7 8 2z" />
   </Svg>
 );
+export const IconCodes = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3 2.5h7.5L13 5v8.5H3z" />
+    <path d="M5.5 7h5M5.5 9.5h5M5.5 12h3" />
+  </Svg>
+);

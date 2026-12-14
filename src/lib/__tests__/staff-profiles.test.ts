@@ -87,9 +87,9 @@ describe("role-gating helpers", () => {
 
   it("hides clinician and practice tabs from reception", () => {
     const reception = getVisibleNavTabs("reception");
-    expect(reception).toEqual(["home", "inbox", "today", "schedule", "patients"]);
+    expect(reception).toEqual(["home", "inbox", "today", "schedule", "patients", "codes"]);
     expect(getVisibleNavTabs("owner")).toEqual([
-      "home", "inbox", "today", "schedule", "patients", "scripts", "notes", "insights", "settings",
+      "home", "inbox", "today", "schedule", "patients", "codes", "scripts", "notes", "insights", "settings",
     ]);
     expect(getVisibleNavTabs("admin")).not.toContain("scripts");
     expect(getVisibleNavTabs("admin")).toContain("settings");

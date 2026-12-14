@@ -8,6 +8,7 @@ import {
   IconToday,
   IconSchedule,
   IconPatients,
+  IconCodes,
   IconPrescription,
   IconVisitNotes,
   IconInsights,
@@ -187,6 +188,11 @@ export default function Sidebar({
       label: "Patients",
       icon: <IconPatients className="nav-icon" />,
       count: patients.length,
+    },
+    {
+      id: "codes",
+      label: "ICD-10 Codes",
+      icon: <IconCodes className="nav-icon" />,
     },
   ];
   const clinicianNav: NavItem[] = [

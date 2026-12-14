@@ -96,6 +96,7 @@ export type DashboardTabKey =
   | "today"
   | "schedule"
   | "patients"
+  | "codes"
   | "scripts"
   | "notes"
   | "insights"
@@ -125,7 +126,7 @@ export function canPushCheckoutHandoff(role: MemberRole): boolean {
   return role === "owner" || role === "clinician";
 }
 
-const FRONT_DESK_TABS: readonly DashboardTabKey[] = ["home", "inbox", "today", "schedule", "patients"];
+const FRONT_DESK_TABS: readonly DashboardTabKey[] = ["home", "inbox", "today", "schedule", "patients", "codes"];
 const CLINICIAN_TABS: readonly DashboardTabKey[] = ["scripts", "notes"];
 const PRACTICE_TABS: readonly DashboardTabKey[] = ["insights", "settings"];
 
