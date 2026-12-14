@@ -124,7 +124,47 @@ export const SA_PHARMACIES: readonly SaPharmacy[] = [
     email: "dispensary.benmore@medirite.co.za",
     phone: "+27117835500",
   },
+  // Rustenburg (North West). Dispensary emails and phones as published on each
+  // store's own dischem.co.za page, checked 14 Dec 2026. Clicks Rustenburg
+  // stores are not listed because Clicks publishes no store email.
+  {
+    id: "dischem-rustenburg-waterfall-park",
+    name: "Dis-Chem Rustenburg Waterfall Park",
+    chain: "dischem",
+    city: "Rustenburg",
+    email: "rustenburgdispensary@dischem.co.za",
+    phone: "+27145376480",
+  },
+  {
+    id: "dischem-rustenburg-greystone-crossing",
+    name: "Dis-Chem Greystone Crossing",
+    chain: "dischem",
+    city: "Rustenburg",
+    email: "greystonedispensary@dischem.co.za",
+    phone: "+27145410046",
+  },
+  {
+    id: "dischem-rustenburg-north-mall",
+    name: "Dis-Chem Rustenburg North Mall",
+    chain: "dischem",
+    city: "Rustenburg",
+    email: "rustenburgnorthdispensary@dischem.co.za",
+    phone: "+27145410100",
+  },
+  {
+    id: "dischem-rustenburg-president-boulevard",
+    name: "Dis-Chem President Boulevard",
+    chain: "dischem",
+    city: "Rustenburg",
+    email: "presidentboulevarddispensary@dischem.co.za",
+    phone: "+27145410150",
+  },
 ];
+
+/** Presets for Rustenburg, North West. */
+export const RUSTENBURG_PHARMACIES: readonly SaPharmacy[] = SA_PHARMACIES.filter(
+  (pharmacy) => pharmacy.city === "Rustenburg",
+);
 
 /** Case-insensitive search; name-prefix matches rank first. Blank query returns the first `limit`. */
 export function searchSaPharmacies(query: string, limit = 10): SaPharmacy[] {
