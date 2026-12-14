@@ -8,6 +8,7 @@
  */
 
 import type { PaymentType } from "../supabase/types";
+import { followUpDueDate } from "./follow-up";
 import type { SaSchedule } from "./sa-medicines";
 
 export type SickNoteCheckoutStatus = "none" | "signed_ready" | "printed";
@@ -45,6 +46,14 @@ export interface CheckoutHandoffCard {
   scriptStatus: ScriptCheckoutStatus;
   scriptSummary: string | null;
   followUpReminder: string | null;
+  /** Clinician's recommended interval ("follow-up in N weeks"). */
+  followUpWeeks?: number | null;
+  /** SAST date ("YYYY-MM-DD") the follow-up is due, from createdAt + weeks. */
+  followUpDueDate?: string | null;
+  /** Set once the follow-up appointment is booked (by clinician or reception). */
+  followUpAppointmentId?: string | null;
+  followUpStartsAt?: string | null;
+  followUpBookedByMemberId?: string | null;
   amountZar: number | null;
   status: CheckoutHandoffStatus;
   createdAt: string;
@@ -74,7 +83,17 @@ export interface CreateCheckoutHandoffInput {
   scriptStatus?: ScriptCheckoutStatus;
   scriptSummary?: string | null;
   followUpReminder?: string | null;
+  followUpWeeks?: number | null;
+  followUpAppointmentId?: string | null;
+  followUpStartsAt?: string | null;
+  followUpBookedByMemberId?: string | null;
   amountZar?: number | null;
+}
+
+export interface CheckoutFollowUpBooking {
+  appointmentId: string;
+  startsAt: string;
+  bookedByMemberId: string | null;
 }
 
 /** Builds a new `ready` card from validated input (shared by both repositories). */
@@ -108,10 +127,28 @@ export function buildCheckoutHandoffCard(
     scriptStatus: input.scriptStatus ?? "none",
     scriptSummary: input.scriptSummary ?? null,
     followUpReminder: input.followUpReminder ?? null,
+    followUpWeeks: input.followUpWeeks ?? null,
+    followUpDueDate: input.followUpWeeks ? followUpDueDate(new Date(createdAt), input.followUpWeeks) : null,
+    followUpAppointmentId: input.followUpAppointmentId ?? null,
+    followUpStartsAt: input.followUpStartsAt ?? null,
+    followUpBookedByMemberId: input.followUpAppointmentId ? (input.followUpBookedByMemberId ?? null) : null,
     amountZar: input.amountZar ?? null,
     status: "ready",
     createdAt,
     completedByMemberId: null,
     completedAt: null,
+  };
+}
+
+/** Returns the card with its follow-up appointment recorded. */
+export function withFollowUpBooking(
+  card: CheckoutHandoffCard,
+  booking: CheckoutFollowUpBooking,
+): CheckoutHandoffCard {
+  return {
+    ...card,
+    followUpAppointmentId: booking.appointmentId,
+    followUpStartsAt: booking.startsAt,
+    followUpBookedByMemberId: booking.bookedByMemberId,
   };
 }

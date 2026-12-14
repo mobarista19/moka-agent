@@ -16,6 +16,7 @@ import type {
   CreateCheckoutHandoffInput,
 } from "@/lib/clinical/checkout-handoff";
 import type { PreferredPharmacy } from "@/lib/clinical/sa-pharmacies";
+import type { DayAvailability } from "@/lib/clinical/follow-up";
 import type { InvoiceChannel } from "@/lib/billing/invoice-sender";
 import {
   getVisibleNavTabs,
@@ -32,6 +33,7 @@ import type {
   ClinicRow,
   GuardianRow,
   MemberRole,
+  PaymentType,
   PatientRow,
   ReceiptPaymentMethod,
   WalkInPriority,
@@ -811,6 +813,52 @@ export default function useDashboard() {
     return false;
   }
 
+  // ---- Follow-up booking -------------------------------------------------
+
+  /** Day-by-day load and open slots for the week containing `week` (YYYY-MM-DD). */
+  async function loadWeekAvailability(week: string): Promise<WeekAvailability | null> {
+    const r = await call<WeekAvailability>(
+      `/api/appointments/availability?week=${encodeURIComponent(week)}`,
+      "GET",
+    );
+    if (r.ok && r.json.days) return r.json as WeekAvailability;
+    fail(r.json.error ?? "Could not load the calendar.");
+    return null;
+  }
+
+  /**
+   * Books one slot for a patient. Pass `checkoutHandoffId` to mark that
+   * checkout card's follow-up as booked.
+   */
+  async function bookFollowUpSlot(input: {
+    patientName: string;
+    patientPhoneE164: string;
+    startsAtIso: string;
+    paymentType?: PaymentType;
+    medicalAidScheme?: string | null;
+    checkoutHandoffId?: string | null;
+  }): Promise<BookFollowUpResult> {
+    const r = await call<{
+      appointment: AppointmentWithService;
+      labelSast: string;
+      handoff: CheckoutHandoffCard | null;
+      alternatives: Array<{ startsAt: string; labelSast: string }>;
+    }>("/api/appointments", "POST", input);
+    if (r.ok && r.json.appointment) {
+      flash(`Follow-up booked for ${r.json.labelSast ?? "the chosen time"}.`);
+      void refresh();
+      return {
+        ok: true,
+        appointmentId: r.json.appointment.id,
+        startsAt: r.json.appointment.starts_at,
+        labelSast: r.json.labelSast ?? "",
+      };
+    }
+    const message = r.json.error ?? "Could not book that time.";
+    fail(message);
+    return { ok: false, error: message, alternatives: r.json.alternatives ?? [] };
+  }
+
   // ---- Receipts ----------------------------------------------------------
 
   async function issueReceipt(opts: {
@@ -1328,6 +1376,8 @@ export default function useDashboard() {
     copyText,
     createCheckoutHandoff,
     completeCheckoutHandoff,
+    loadWeekAvailability,
+    bookFollowUpSlot,
     issueReceipt,
     submitReceiptForm,
     submitWalkIn,
@@ -1353,6 +1403,17 @@ export default function useDashboard() {
   };
 }
 export type Dashboard = ReturnType<typeof useDashboard>;
+
+export interface WeekAvailability {
+  weekStart: string;
+  today: string;
+  service: { id: string; name: string; durationMinutes: number };
+  days: DayAvailability[];
+}
+
+export type BookFollowUpResult =
+  | { ok: true; appointmentId: string; startsAt: string; labelSast: string }
+  | { ok: false; error: string; alternatives: Array<{ startsAt: string; labelSast: string }> };
 export {
   SANDBOX_CLINICS,
   PRIORITY_LABELS,

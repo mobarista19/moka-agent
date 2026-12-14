@@ -16,6 +16,8 @@ import { randomUUID } from "node:crypto";
 import { rangesOverlap } from "../booking";
 import {
   buildCheckoutHandoffCard,
+  withFollowUpBooking,
+  type CheckoutFollowUpBooking,
   type CheckoutHandoffCard,
   type CreateCheckoutHandoffInput,
 } from "../clinical/checkout-handoff";
@@ -501,6 +503,7 @@ export class DemoMemoryRepository implements MokaRepository {
             scriptStatus: "ready_wet_sign",
             scriptSummary: "Panado 500mg x20; Allergex 4mg x20",
             followUpReminder: "Review in 1 week if not improving",
+            followUpWeeks: 1,
             amountZar: 550,
           },
           minutesAgo(12),
@@ -526,7 +529,8 @@ export class DemoMemoryRepository implements MokaRepository {
             icd10Code: "F90.0",
             scriptStatus: "ready_wet_sign",
             scriptSummary: "Vyvanse 30mg (S6) · 30 caps · 0 repeats (Print for wet-sign)",
-            followUpReminder: "ADHD medication review in 4 weeks",
+            followUpReminder: "ADHD medication review",
+            followUpWeeks: 4,
             amountZar: null,
           },
           minutesAgo(5),
@@ -552,7 +556,8 @@ export class DemoMemoryRepository implements MokaRepository {
             preferredPharmacyPhone: "+27117842100",
             tariffCode: "8101",
             icd10Code: "K02.9",
-            followUpReminder: "Book filling in 2 weeks",
+            followUpReminder: "Book filling",
+            followUpWeeks: 2,
             amountZar: 650,
           },
           minutesAgo(8),
@@ -1442,6 +1447,19 @@ export class DemoMemoryRepository implements MokaRepository {
     const card = buildCheckoutHandoffCard(randomUUID(), clinicId, input, new Date().toISOString());
     this.checkoutHandoffs.set(card.id, card);
     return card;
+  }
+
+  async recordCheckoutFollowUp(
+    clinicId: string,
+    handoffId: string,
+    booking: CheckoutFollowUpBooking,
+  ): Promise<CheckoutHandoffCard | null> {
+    const store = this.checkoutHandoffs;
+    const existing = store.get(handoffId);
+    if (!existing || existing.clinicId !== clinicId) return null;
+    const updated = withFollowUpBooking(existing, booking);
+    store.set(handoffId, updated);
+    return updated;
   }
 
   async completeCheckoutHandoff(

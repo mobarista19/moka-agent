@@ -50,7 +50,13 @@ import type {
   ScriptCheckoutStatus,
   SickNoteCheckoutStatus,
 } from "@/lib/clinical/checkout-handoff";
+import {
+  FOLLOW_UP_WEEK_OPTIONS,
+  followUpDueDate,
+  formatFollowUpWeeks,
+} from "@/lib/clinical/follow-up";
 import { canViewClinicianNav } from "@/lib/staff/profiles";
+import FollowUpBooker from "./FollowUpBooker";
 import {
   formatPaymentLabel,
   formatZar,
@@ -710,6 +716,15 @@ function Composer({
   const [tariffCode, setTariffCode] = useState("");
   const [icd10Code, setIcd10Code] = useState("");
   const [followUp, setFollowUp] = useState("");
+  const [followUpOn, setFollowUpOn] = useState(false);
+  const [followUpWeeks, setFollowUpWeeks] = useState<number | null>(null);
+  const [followUpBooking, setFollowUpBooking] = useState<{
+    appointmentId: string;
+    labelSast: string;
+  } | null>(null);
+  const [showFollowUpCalendar, setShowFollowUpCalendar] = useState(false);
+  const followUpDue =
+    followUpOn && followUpWeeks ? followUpDueDate(new Date(), followUpWeeks) : null;
   const [feeInput, setFeeInput] = useState<string | null>(null);
   const [pushing, setPushing] = useState(false);
   const [pushedAt, setPushedAt] = useState<string | null>(null);
@@ -761,7 +776,9 @@ function Composer({
       sickNoteDates,
       scriptStatus,
       scriptSummary,
-      followUpReminder: followUp.trim() || null,
+      followUpReminder: followUpOn ? followUp.trim() || null : null,
+      followUpWeeks: followUpOn ? followUpWeeks : null,
+      followUpAppointmentId: followUpOn ? (followUpBooking?.appointmentId ?? null) : null,
       amountZar: feeText.trim() === "" ? null : feeNumber,
     });
     setPushing(false);
@@ -1386,6 +1403,82 @@ function Composer({
           </>
         )}
 
+        {/* Follow-up */}
+        <section className="stack">
+          <label className="line">
+            <Toggle
+              checked={followUpOn}
+              disabled={followUpBooking !== null}
+              onChange={(e) => {
+                setFollowUpOn(e.target.checked);
+                if (!e.target.checked) setShowFollowUpCalendar(false);
+              }}
+            />
+            <span className="section-title">Follow-up</span>
+          </label>
+          {followUpOn && (
+            <>
+              <div className="chip-row" role="group" aria-label="Follow-up in">
+                {FOLLOW_UP_WEEK_OPTIONS.map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    className="chip-btn"
+                    aria-pressed={followUpWeeks === w}
+                    disabled={followUpBooking !== null}
+                    onClick={() => {
+                      setFollowUpWeeks(w);
+                      setShowFollowUpCalendar(true);
+                    }}
+                  >
+                    {formatFollowUpWeeks(w)}
+                  </button>
+                ))}
+              </div>
+              <Input
+                aria-label="Follow-up note for reception"
+                value={followUp}
+                onChange={(e) => setFollowUp(e.target.value)}
+                placeholder="Note for reception (optional), e.g. sooner if not improving"
+              />
+              {followUpBooking ? (
+                <div className="line">
+                  <StatusBadge tone="success">
+                    <IconCheck size={12} /> Booked {followUpBooking.labelSast}
+                  </StatusBadge>
+                </div>
+              ) : followUpWeeks && showFollowUpCalendar ? (
+                <FollowUpBooker
+                  model={model}
+                  patient={{
+                    name: patient.full_name,
+                    phoneE164: patient.phone_e164,
+                    paymentType: patient.payment_type,
+                    medicalAidScheme: patient.medical_aid_scheme,
+                  }}
+                  dueDate={followUpDue}
+                  onBooked={(b) => {
+                    setFollowUpBooking({ appointmentId: b.appointmentId, labelSast: b.labelSast });
+                    setShowFollowUpCalendar(false);
+                  }}
+                  onClose={() => setShowFollowUpCalendar(false)}
+                />
+              ) : followUpWeeks ? (
+                <div className="line">
+                  <small className="grow" style={{ margin: 0 }}>
+                    Reception will book it at checkout.
+                  </small>
+                  <Button size="sm" variant="outline" onClick={() => setShowFollowUpCalendar(true)}>
+                    Book now with patient
+                  </Button>
+                </div>
+              ) : (
+                <small>Pick when the patient should come back.</small>
+              )}
+            </>
+          )}
+        </section>
+
         {/* Push to Reception Checkout */}
         <section className="compliance-callout stack">
           <div className="line">
@@ -1439,15 +1532,6 @@ function Composer({
             />
           </div>
           <div>
-            <label htmlFor="sc-followup">Follow-up reminder (optional)</label>
-            <Input
-              id="sc-followup"
-              value={followUp}
-              onChange={(e) => setFollowUp(e.target.value)}
-              placeholder="e.g. Book review in 2 weeks"
-            />
-          </div>
-          <div>
             <label htmlFor="sc-fee">Consult fee (ZAR)</label>
             <Input
               id="sc-fee"
@@ -1467,6 +1551,11 @@ function Composer({
               Sick note: {sickNoteStatus.replace(/_/g, " ")}
             </StatusBadge>
             {pharmacy && <StatusBadge>Pharmacy: {pharmacy.name}</StatusBadge>}
+            {followUpOn && followUpWeeks && (
+              <StatusBadge tone={followUpBooking ? "success" : ""}>
+                Follow-up: {followUpBooking ? "booked" : formatFollowUpWeeks(followUpWeeks)}
+              </StatusBadge>
+            )}
           </div>
           <div className="actions">
             <Button

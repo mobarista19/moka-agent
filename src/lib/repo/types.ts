@@ -1,5 +1,9 @@
 import type { InvoiceChannel } from "../billing/invoice-sender";
-import type { CheckoutHandoffCard, CreateCheckoutHandoffInput } from "../clinical/checkout-handoff";
+import type {
+  CheckoutFollowUpBooking,
+  CheckoutHandoffCard,
+  CreateCheckoutHandoffInput,
+} from "../clinical/checkout-handoff";
 import type { StaffProfile } from "../staff/profiles";
 import type {
   AppointmentRow,
@@ -122,7 +126,7 @@ export interface UpdateStaffProfileInput {
   isActive?: boolean;
 }
 
-export type { CheckoutHandoffCard, CreateCheckoutHandoffInput, StaffProfile };
+export type { CheckoutFollowUpBooking, CheckoutHandoffCard, CreateCheckoutHandoffInput, StaffProfile };
 
 export interface CreateCashReceiptInput {
   clinicId: string;
@@ -320,5 +324,10 @@ export interface MokaRepository {
     clinicId: string,
     handoffId: string,
     completedByMemberId: string,
+  ): Promise<CheckoutHandoffCard | null>;
+  recordCheckoutFollowUp(
+    clinicId: string,
+    handoffId: string,
+    booking: CheckoutFollowUpBooking,
   ): Promise<CheckoutHandoffCard | null>;
 }

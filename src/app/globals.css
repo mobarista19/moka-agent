@@ -1242,6 +1242,160 @@ aside.sidebar.collapsed footer {
   font-weight: 400;
 }
 
+/* ───────────────────────── Follow-up booker ───────────────────────── */
+.fu-booker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--well);
+}
+.fu-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fu-head .grow {
+  flex: 1;
+}
+.fu-week {
+  font-size: 13px;
+  font-weight: 600;
+}
+.fu-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-2);
+}
+.fu-due {
+  margin: 0;
+  color: var(--brand-aqua);
+}
+.fu-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.fu-day {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-height: 0;
+  padding: 8px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-weight: 400;
+  text-align: center;
+  white-space: normal;
+}
+.fu-day:hover:not(:disabled) {
+  background: var(--row-hover);
+}
+.fu-day[aria-pressed="true"] {
+  border-color: var(--foreground);
+  background: var(--nav-active);
+}
+.fu-day.is-due {
+  box-shadow: inset 0 0 0 1px var(--brand-aqua);
+}
+.fu-day:disabled {
+  opacity: 0.45;
+}
+.fu-day small {
+  margin: 0;
+  font-size: 11px;
+}
+.fu-dow {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.fu-dom {
+  font-family: var(--font-editorial);
+  font-size: 20px;
+  line-height: 1.1;
+}
+.fu-bar {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.fu-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--tl-tone);
+}
+
+/* ───────────────────────── Checkout cards (Home) ───────────────────────── */
+.checkout-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
+.checkout-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.checkout-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.checkout-card-head .grow {
+  flex: 1;
+  min-width: 0;
+}
+.checkout-card-name {
+  font-family: var(--font-editorial);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.checkout-card small {
+  margin-top: 2px;
+}
+.checkout-todo {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+.checkout-todo > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.checkout-todo .grow {
+  flex: 1;
+  min-width: 0;
+}
+.checkout-todo small {
+  margin: 0;
+}
+
 /* ───────────────────────── Today + rail ───────────────────────── */
 .today-layout {
   display: grid;

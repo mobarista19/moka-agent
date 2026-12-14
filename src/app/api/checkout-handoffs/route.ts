@@ -13,6 +13,7 @@ import {
   type ScriptCheckoutStatus,
   type SickNoteCheckoutStatus,
 } from "@/lib/clinical/checkout-handoff";
+import { isValidFollowUpWeeks } from "@/lib/clinical/follow-up";
 import type { SaSchedule } from "@/lib/clinical/sa-medicines";
 import { getStaffRepository, RepoError } from "@/lib/repo";
 import { requireStaffIdentity, StaffAuthError } from "@/lib/staff-auth";
@@ -63,6 +64,8 @@ interface CreateHandoffBody {
   scriptStatus?: ScriptCheckoutStatus;
   scriptSummary?: string | null;
   followUpReminder?: string | null;
+  followUpWeeks?: number | null;
+  followUpAppointmentId?: string | null;
   amountZar?: number | null;
   highestSchedule?: SaSchedule | null;
   scriptItemCount?: number | null;
@@ -126,7 +129,25 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid preferredPharmacyEmail" }, { status: 400 });
     }
 
+    if (
+      body.followUpWeeks !== undefined &&
+      body.followUpWeeks !== null &&
+      !isValidFollowUpWeeks(body.followUpWeeks)
+    ) {
+      return NextResponse.json({ error: "followUpWeeks must be a whole number of weeks (1–12)" }, { status: 400 });
+    }
+
     const repo = getStaffRepository(staff.accessToken);
+    // A follow-up the clinician already booked with the patient in the room.
+    const followUpAppointmentId = text(body.followUpAppointmentId, 64);
+    let followUpStartsAt: string | null = null;
+    if (followUpAppointmentId) {
+      const appt = (await repo.listAppointments(staff.clinicId)).find((a) => a.id === followUpAppointmentId);
+      if (!appt) {
+        return NextResponse.json({ error: "Follow-up appointment not found" }, { status: 400 });
+      }
+      followUpStartsAt = appt.starts_at;
+    }
     const profiles = await repo.listStaffProfiles(staff.clinicId);
     const clinicianProfile = profiles.find((p) => p.id === staff.memberId);
     const paymentType = body.paymentType ?? "unknown";
@@ -153,6 +174,10 @@ export async function POST(request: NextRequest) {
       scriptStatus: body.scriptStatus ?? "none",
       scriptSummary: text(body.scriptSummary, 300),
       followUpReminder: text(body.followUpReminder, 200),
+      followUpWeeks: body.followUpWeeks ?? null,
+      followUpAppointmentId,
+      followUpStartsAt,
+      followUpBookedByMemberId: followUpAppointmentId ? staff.memberId : null,
       amountZar,
     });
 
@@ -170,6 +195,8 @@ export async function POST(request: NextRequest) {
         has_sick_certificate: handoff.sickNoteStatus !== "none",
         script_status: handoff.scriptStatus,
         highest_schedule: handoff.highestSchedule ?? null,
+        follow_up_weeks: handoff.followUpWeeks ?? null,
+        follow_up_booked: Boolean(handoff.followUpAppointmentId),
       },
     });
 

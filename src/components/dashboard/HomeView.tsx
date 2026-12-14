@@ -1,18 +1,17 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
-import { IconPlus, IconPrescription } from "@/components/icons";
-import { OverflowMenu, StatusBadge, TrafficDot } from "@/components/ui";
+import { useEffect, useState } from "react";
+import { IconCheck, IconPlus, IconPrescription } from "@/components/icons";
+import { Button, OverflowMenu, StatusBadge, TrafficDot } from "@/components/ui";
+import type { CheckoutHandoffCard } from "@/lib/clinical/checkout-handoff";
+import { formatFollowUpWeeks, formatIsoDateShort } from "@/lib/clinical/follow-up";
 import { formatPaymentLabel } from "@/lib/pms/adapter";
 import { isClinicianRole } from "@/lib/staff/profiles";
-import {
-  type Dashboard,
-  PRIORITY_LABELS,
-  formatLocalSast,
-} from "./useDashboard";
+import { formatSastLabel } from "@/lib/timezone";
+import FollowUpBooker from "./FollowUpBooker";
+import { type Dashboard, formatLocalSast, formatZar } from "./useDashboard";
 
 const SAST = "Africa/Johannesburg";
-const CHECKLIST_LIMIT = 4;
 
 /** Hour of day (0–23) in SAST, or null when the date is invalid. */
 function sastHour(date: Date): number | null {
@@ -50,26 +49,6 @@ function plural(count: number, singular: string, pluralForm = `${singular}s`) {
   return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
-const rowButtonStyle: CSSProperties = {
-  width: "100%",
-  justifyContent: "flex-start",
-  textAlign: "left",
-  whiteSpace: "normal",
-  border: "none",
-  borderBottom: "1px solid var(--border)",
-  borderRadius: 0,
-  background: "transparent",
-  fontWeight: 400,
-};
-
-type ChecklistItem = {
-  key: string;
-  tone: "green" | "yellow" | "red";
-  title: string;
-  detail: string;
-  target: "today" | "inbox";
-};
-
 export default function HomeView({ model }: { model: Dashboard }) {
   const {
     clinic,
@@ -77,23 +56,12 @@ export default function HomeView({ model }: { model: Dashboard }) {
     setTab,
     setActiveModal,
     callbacks,
-    walkIns,
-    appointments,
     checkoutHandoffs,
-    busyKey,
-    defaultFee,
-    pmsEnabled,
-    pmsLabel,
     openCallbacksCount,
     readyCheckoutCount,
     activeRoomsCount,
     updateCallback,
     sendWhatsAppFollowup,
-    copyForPms,
-    issueReceipt,
-    completeCheckoutHandoff,
-    invoiceSenderEnabled,
-    sendInvoice,
   } = model;
 
   const [greeting, setGreeting] = useState("Good day");
@@ -114,7 +82,6 @@ export default function HomeView({ model }: { model: Dashboard }) {
   const readyCards = checkoutHandoffs
     .filter((h) => h.status === "ready")
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  const topReady = readyCards[0] ?? null;
 
   const openCallbacks = callbacks
     .filter(
@@ -133,80 +100,6 @@ export default function HomeView({ model }: { model: Dashboard }) {
   const escalatedCount = openCallbacks.filter(
     (c) => c.status === "escalated",
   ).length;
-
-  const activeWalkIns = walkIns
-    .filter((w) => w.status === "waiting" || w.status === "in_consult")
-    .sort((a, b) => Date.parse(a.checked_in_at) - Date.parse(b.checked_in_at));
-  const upcomingAppointments = appointments
-    .filter(
-      (a) =>
-        a.status === "confirmed" && Date.parse(a.starts_at) >= now - 60 * 60_000,
-    )
-    .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
-
-  // ---- checklist -----------------------------------------------------------
-  const checklist: ChecklistItem[] = [];
-  const overflow: { tone: ChecklistItem["tone"]; text: string; target: ChecklistItem["target"] }[] = [];
-
-  openCallbacks.slice(0, CHECKLIST_LIMIT).forEach((cb) => {
-    checklist.push({
-      key: `cb-${cb.id}`,
-      tone: "red",
-      title: `Callback — ${cb.caller_name ?? "Unnamed Caller"}`,
-      detail:
-        `${cb.status === "escalated" ? "Escalated · " : cb.status === "new" ? "New · " : "Claimed · "}` +
-        `${cb.request_type.replaceAll("_", " ")} · due ${formatTimeSast(cb.response_due_at)} SAST`,
-      target: "inbox",
-    });
-  });
-  if (openCallbacks.length > CHECKLIST_LIMIT)
-    overflow.push({
-      tone: "red",
-      text: `+${openCallbacks.length - CHECKLIST_LIMIT} more open callbacks`,
-      target: "inbox",
-    });
-
-  readyCards.slice(0, CHECKLIST_LIMIT).forEach((card) => {
-    checklist.push({
-      key: `co-${card.id}`,
-      tone: "green",
-      title: `Checkout — ${card.patientName}`,
-      detail: `Ready for checkout · ${formatPaymentLabel(card.paymentType, card.medicalAidScheme)}`,
-      target: "today",
-    });
-  });
-  if (readyCards.length > CHECKLIST_LIMIT)
-    overflow.push({
-      tone: "green",
-      text: `+${readyCards.length - CHECKLIST_LIMIT} more ready checkouts`,
-      target: "today",
-    });
-
-  activeWalkIns.slice(0, CHECKLIST_LIMIT).forEach((w) => {
-    checklist.push({
-      key: `wi-${w.id}`,
-      tone: "yellow",
-      title: `${w.status === "in_consult" ? "In consult" : "Waiting"} — ${w.patient_name}`,
-      detail: `Checked in ${formatTimeSast(w.checked_in_at)} SAST · ${PRIORITY_LABELS[w.priority]}`,
-      target: "today",
-    });
-  });
-  if (activeWalkIns.length > CHECKLIST_LIMIT)
-    overflow.push({
-      tone: "yellow",
-      text: `+${activeWalkIns.length - CHECKLIST_LIMIT} more in the queue`,
-      target: "today",
-    });
-
-  upcomingAppointments.slice(0, 3).forEach((a) => {
-    checklist.push({
-      key: `ap-${a.id}`,
-      tone: "yellow",
-      title: `Confirmed — ${a.patient_name}`,
-      detail: `${a.service_name ?? "Visit"} · ${formatLocalSast(a.starts_at)} SAST`,
-      target: "today",
-    });
-  });
 
   // ---- briefing ------------------------------------------------------------
   const allClear =
@@ -270,159 +163,29 @@ export default function HomeView({ model }: { model: Dashboard }) {
       </header>
 
       <div className="home-grid" style={{ padding: "28px 0 48px", maxWidth: "none" }}>
-        <section aria-label="Today's checklist">
-          <h2 className="section-title">Today&apos;s checklist</h2>
-          {checklist.length === 0 ? (
-            <p>Nothing needs attention right now.</p>
+        <section aria-label="Ready for checkout">
+          <div className="line">
+            <TrafficDot tone="green" />
+            <h2 className="section-title">Ready for checkout</h2>
+            {readyCards.length > 0 && (
+              <small style={{ margin: 0 }}>{readyCards.length}</small>
+            )}
+          </div>
+          {readyCards.length === 0 ? (
+            <p style={{ marginTop: 12 }}>
+              No one is waiting to check out. Cards appear here as soon as the
+              doctor sends a patient through.
+            </p>
           ) : (
-            <div className="checklist-list">
-              {checklist.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  className="checklist-row"
-                  style={rowButtonStyle}
-                  onClick={() => setTab(item.target)}
-                >
-                  <TrafficDot tone={item.tone} />
-                  <span className="grow">
-                    <span>{item.title}</span>
-                    <small>{item.detail}</small>
-                  </span>
-                </button>
-              ))}
-              {overflow.map((item) => (
-                <button
-                  key={item.text}
-                  type="button"
-                  className="checklist-row"
-                  style={rowButtonStyle}
-                  onClick={() => setTab(item.target)}
-                >
-                  <TrafficDot tone={item.tone} size="sm" />
-                  <span className="grow">
-                    <small style={{ margin: 0 }}>{item.text}</small>
-                  </span>
-                </button>
+            <div className="checkout-stack">
+              {readyCards.map((card) => (
+                <CheckoutCard key={card.id} card={card} model={model} now={now} />
               ))}
             </div>
           )}
         </section>
 
         <aside className="quick-actions-col" aria-label="Quick actions">
-          {topReady && (
-            <div
-              className="quick-card"
-              style={{ flexDirection: "column", alignItems: "stretch" }}
-            >
-              <div className="line">
-                <TrafficDot tone="green" />
-                <strong>Ready for checkout</strong>
-                {readyCards.length > 1 && (
-                  <small style={{ margin: 0 }}>
-                    +{readyCards.length - 1} more
-                  </small>
-                )}
-              </div>
-              <div>
-                <div>{topReady.patientName}</div>
-                <small>
-                  {topReady.clinicianName}
-                  {topReady.clinicianHpcsa ? ` · HPCSA ${topReady.clinicianHpcsa}` : ""}
-                </small>
-              </div>
-              {(topReady.sickNoteStatus !== "none" ||
-                topReady.scriptStatus !== "none") && (
-                <div className="line">
-                  {topReady.sickNoteStatus !== "none" && (
-                    <StatusBadge tone="success">
-                      {topReady.sickNoteStatus === "printed"
-                        ? "Sick note printed"
-                        : "Sick note signed"}
-                    </StatusBadge>
-                  )}
-                  {topReady.scriptStatus !== "none" && (
-                    <StatusBadge tone="warning">
-                      {topReady.scriptStatus === "printed_wet_sign"
-                        ? "Script printed"
-                        : "Script ready to sign"}
-                    </StatusBadge>
-                  )}
-                </div>
-              )}
-              <div className="actions">
-                <button
-                  type="button"
-                  onClick={() => void completeCheckoutHandoff(topReady.id)}
-                >
-                  Complete Checkout
-                </button>
-                {pmsEnabled && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyForPms({
-                        patientName: topReady.patientName,
-                        phoneE164: topReady.patientPhoneE164,
-                        paymentType: topReady.paymentType,
-                        medicalAidScheme: topReady.medicalAidScheme,
-                        visitLabel: "Checkout handoff",
-                        slotLabelSast: formatLocalSast(topReady.createdAt),
-                        source: "checkout_handoff",
-                        tariffCode: topReady.tariffCode,
-                        icd10Code: topReady.icd10Code,
-                        sickNoteStatus: topReady.sickNoteStatus,
-                        scriptStatus: topReady.scriptStatus,
-                        followUpNote: topReady.followUpReminder,
-                      })
-                    }
-                  >
-                    {`Copy for ${pmsLabel}`}
-                  </button>
-                )}
-                <OverflowMenu>
-                  <button
-                    type="button"
-                    disabled={busyKey === `receipt-handoff-${topReady.id}`}
-                    onClick={() =>
-                      issueReceipt({
-                        key: `receipt-handoff-${topReady.id}`,
-                        patientName: topReady.patientName,
-                        phone: topReady.patientPhoneE164,
-                        amountZar: topReady.amountZar ?? defaultFee,
-                      })
-                    }
-                  >
-                    Issue Receipt
-                  </button>
-                  {invoiceSenderEnabled && (
-                    <button
-                      type="button"
-                      disabled={busyKey === `invoice-handoff-${topReady.id}`}
-                      onClick={() =>
-                        void sendInvoice({
-                          key: `invoice-handoff-${topReady.id}`,
-                          patientName: topReady.patientName,
-                          patientPhoneE164: topReady.patientPhoneE164,
-                          amountZar: topReady.amountZar ?? defaultFee,
-                          paymentMethod:
-                            topReady.paymentType === "cash"
-                              ? "Cash"
-                              : topReady.paymentType === "medical_aid"
-                                ? "Medical aid"
-                                : null,
-                          tariffCode: topReady.tariffCode,
-                        })
-                      }
-                    >
-                      Send Invoice
-                    </button>
-                  )}
-                </OverflowMenu>
-              </div>
-            </div>
-          )}
-
           {topCallback && (
             <div
               className="quick-card"
@@ -520,5 +283,215 @@ export default function HomeView({ model }: { model: Dashboard }) {
         </aside>
       </div>
     </div>
+  );
+}
+
+function minutesAgoLabel(iso: string, now: number): string {
+  const mins = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+  if (!Number.isFinite(mins)) return "";
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  return `${Math.floor(mins / 60)} h ago`;
+}
+
+/**
+ * One patient the doctor has sent through: what to hand over, what to bill,
+ * and the follow-up to book while they are still at the desk.
+ */
+function CheckoutCard({
+  card,
+  model,
+  now,
+}: {
+  card: CheckoutHandoffCard;
+  model: Dashboard;
+  now: number;
+}) {
+  const {
+    busyKey,
+    defaultFee,
+    pmsEnabled,
+    pmsLabel,
+    copyForPms,
+    issueReceipt,
+    completeCheckoutHandoff,
+    invoiceSenderEnabled,
+    sendInvoice,
+  } = model;
+  const [booking, setBooking] = useState(false);
+
+  const hasFollowUp = Boolean(card.followUpWeeks || card.followUpReminder);
+  const followUpStartsAt =
+    card.followUpAppointmentId && card.followUpStartsAt ? card.followUpStartsAt : null;
+  const amount = card.amountZar ?? defaultFee;
+  const billParts = [
+    amount ? formatZar(amount) : null,
+    card.tariffCode ? `Tariff ${card.tariffCode}` : null,
+    card.icd10Code ? `ICD-10 ${card.icd10Code}` : null,
+  ].filter(Boolean);
+  const followUpNote = followUpStartsAt
+    ? `Follow-up booked ${formatSastLabel(new Date(followUpStartsAt))}`
+    : card.followUpWeeks
+      ? `Follow-up in ${formatFollowUpWeeks(card.followUpWeeks)}${card.followUpReminder ? ` (${card.followUpReminder})` : ""}`
+      : card.followUpReminder;
+
+  return (
+    <article className="checkout-card" aria-label={`Checkout for ${card.patientName}`}>
+      <div className="checkout-card-head">
+        <div className="grow">
+          <div className="checkout-card-name">{card.patientName}</div>
+          <small>
+            {card.clinicianName}
+            {card.clinicianHpcsa ? ` · HPCSA ${card.clinicianHpcsa}` : ""}
+          </small>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <StatusBadge>{formatPaymentLabel(card.paymentType, card.medicalAidScheme)}</StatusBadge>
+          <small>Sent {minutesAgoLabel(card.createdAt, now)}</small>
+        </div>
+      </div>
+
+      <div className="checkout-todo">
+        {card.sickNoteStatus !== "none" && (
+          <div>
+            <TrafficDot tone="green" size="sm" />
+            <span className="grow">
+              {card.sickNoteStatus === "printed" ? "Sick note printed" : "Sick note signed"}
+              {card.sickNoteDates && <small>{card.sickNoteDates}</small>}
+            </span>
+          </div>
+        )}
+        {card.scriptStatus !== "none" && (
+          <div>
+            <TrafficDot
+              tone={card.scriptStatus === "printed_wet_sign" ? "green" : "yellow"}
+              size="sm"
+            />
+            <span className="grow">
+              {card.scriptStatus === "printed_wet_sign" ? "Script printed" : "Script ready to sign"}
+            </span>
+          </div>
+        )}
+        {hasFollowUp && (
+          <div>
+            <TrafficDot tone={followUpStartsAt ? "green" : "yellow"} size="sm" />
+            <span className="grow">
+              {card.followUpWeeks
+                ? `Follow-up in ${formatFollowUpWeeks(card.followUpWeeks)}`
+                : "Follow-up"}
+              {card.followUpDueDate && !followUpStartsAt && (
+                <small>Due around {formatIsoDateShort(card.followUpDueDate)}</small>
+              )}
+              {card.followUpReminder && <small>{card.followUpReminder}</small>}
+            </span>
+            {followUpStartsAt ? (
+              <StatusBadge tone="success">
+                <IconCheck size={12} /> {formatSastLabel(new Date(followUpStartsAt))}
+              </StatusBadge>
+            ) : (
+              <Button
+                size="sm"
+                variant={booking ? "secondary" : "outline"}
+                onClick={() => setBooking((b) => !b)}
+              >
+                {booking ? "Hide calendar" : "Book follow-up"}
+              </Button>
+            )}
+          </div>
+        )}
+        {billParts.length > 0 && (
+          <div>
+            <TrafficDot tone="aqua" size="sm" />
+            <span className="grow">
+              Bill <small>{billParts.join(" · ")}</small>
+            </span>
+          </div>
+        )}
+      </div>
+
+      {booking && !followUpStartsAt && (
+        <FollowUpBooker
+          model={model}
+          patient={{
+            name: card.patientName,
+            phoneE164: card.patientPhoneE164,
+            paymentType: card.paymentType,
+            medicalAidScheme: card.medicalAidScheme,
+          }}
+          dueDate={card.followUpDueDate ?? null}
+          checkoutHandoffId={card.id}
+          onBooked={() => setBooking(false)}
+          onClose={() => setBooking(false)}
+        />
+      )}
+
+      <div className="actions">
+        <button type="button" onClick={() => void completeCheckoutHandoff(card.id)}>
+          Complete Checkout
+        </button>
+        {pmsEnabled && (
+          <button
+            type="button"
+            onClick={() =>
+              copyForPms({
+                patientName: card.patientName,
+                phoneE164: card.patientPhoneE164,
+                paymentType: card.paymentType,
+                medicalAidScheme: card.medicalAidScheme,
+                visitLabel: "Checkout handoff",
+                slotLabelSast: formatLocalSast(card.createdAt),
+                source: "checkout_handoff",
+                tariffCode: card.tariffCode,
+                icd10Code: card.icd10Code,
+                sickNoteStatus: card.sickNoteStatus,
+                scriptStatus: card.scriptStatus,
+                followUpNote,
+              })
+            }
+          >
+            {`Copy for ${pmsLabel}`}
+          </button>
+        )}
+        <OverflowMenu>
+          <button
+            type="button"
+            disabled={busyKey === `receipt-handoff-${card.id}`}
+            onClick={() =>
+              issueReceipt({
+                key: `receipt-handoff-${card.id}`,
+                patientName: card.patientName,
+                phone: card.patientPhoneE164,
+                amountZar: amount,
+              })
+            }
+          >
+            Issue Receipt
+          </button>
+          {invoiceSenderEnabled && (
+            <button
+              type="button"
+              disabled={busyKey === `invoice-handoff-${card.id}`}
+              onClick={() =>
+                void sendInvoice({
+                  key: `invoice-handoff-${card.id}`,
+                  patientName: card.patientName,
+                  patientPhoneE164: card.patientPhoneE164,
+                  amountZar: amount,
+                  paymentMethod:
+                    card.paymentType === "cash"
+                      ? "Cash"
+                      : card.paymentType === "medical_aid"
+                        ? "Medical aid"
+                        : null,
+                  tariffCode: card.tariffCode,
+                })
+              }
+            >
+              Send Invoice
+            </button>
+          )}
+        </OverflowMenu>
+      </div>
+    </article>
   );
 }

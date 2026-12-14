@@ -14,6 +14,8 @@ import { randomUUID } from "node:crypto";
 import { isDuplicateError, isOverlapError } from "../booking";
 import {
   buildCheckoutHandoffCard,
+  withFollowUpBooking,
+  type CheckoutFollowUpBooking,
   type CheckoutHandoffCard,
   type CreateCheckoutHandoffInput,
 } from "../clinical/checkout-handoff";
@@ -821,6 +823,19 @@ export class SupabaseRepository implements MokaRepository {
     const card = buildCheckoutHandoffCard(randomUUID(), clinicId, input, new Date().toISOString());
     handoffStore().set(card.id, card);
     return card;
+  }
+
+  async recordCheckoutFollowUp(
+    clinicId: string,
+    handoffId: string,
+    booking: CheckoutFollowUpBooking,
+  ): Promise<CheckoutHandoffCard | null> {
+    const store = handoffStore();
+    const existing = store.get(handoffId);
+    if (!existing || existing.clinicId !== clinicId) return null;
+    const updated = withFollowUpBooking(existing, booking);
+    store.set(handoffId, updated);
+    return updated;
   }
 
   async completeCheckoutHandoff(
