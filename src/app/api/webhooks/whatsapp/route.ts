@@ -4,23 +4,28 @@
  * Meta WhatsApp Cloud API direct webhook:
  *   - GET: validates `hub.verify_token` and echoes `hub.challenge`.
  *   - POST: verifies `X-Hub-Signature-256`, deduplicates on `meta_message_id`,
- *     updates delivery statuses, and triages inbound replies in English,
- *     Setswana, or mixed code-switching (emergency -> medication -> human ->
- *     routine callback request).
+ *     updates delivery statuses, and hands each new text message to the
+ *     WhatsApp agent (src/lib/agent). The agent runs the deterministic safety
+ *     rules first (emergency -> medication -> human), then books, queues a
+ *     callback or answers a practice question, and its reply is sent back.
+ *     Replies stay in dry-run unless MOKA_AGENT_SEND_REPLIES=true and the
+ *     clinic has a live number (see agentRepliesLive).
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { buildIdempotencyKey, planBooking } from "@/lib/booking";
+import { getAgentBrain, runAgentTurn } from "@/lib/agent";
 import { getWebhookRepository } from "@/lib/repo";
 import type { DeliveryStatus } from "@/lib/supabase/types";
-import { parseBusinessHours } from "@/lib/timezone";
 import {
   requireVerified,
   verifyWhatsAppChallenge,
   verifyWhatsAppSignature,
   WebhookAuthError,
 } from "@/lib/webhook-auth";
-import { triageInboundWhatsAppText } from "@/lib/whatsapp-client";
+import { detectTextLanguage, markReadWithTyping, sendWhatsAppSessionText } from "@/lib/whatsapp-client";
+
+const NON_TEXT_REPLY =
+  "Sorry, I can only read text messages at the moment. Please type your message, or reply \"human\" to reach the team.";
 
 interface MetaWebhookPayload {
   entry?: Array<{
@@ -103,7 +108,11 @@ export async function POST(request: NextRequest) {
       language: string;
       replyText: string;
       callbackId?: string;
+      appointmentId?: string;
+      replySent?: boolean;
+      dryRun?: boolean;
     }> = [];
+    const brain = getAgentBrain();
 
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
@@ -124,14 +133,12 @@ export async function POST(request: NextRequest) {
         if (!clinic) continue;
 
         const contactName = value.contacts?.[0]?.profile?.name ?? null;
-        const now = new Date();
-        const hours = parseBusinessHours(clinic.business_hours_json);
 
         for (const msg of value.messages ?? []) {
           if (!msg.id || !msg.from) continue;
           const peerPhone = normalisePhoneE164(msg.from);
-          const bodyText = msg.text?.body ?? "";
-          const triage = triageInboundWhatsAppText(clinic, bodyText);
+          const bodyText = (msg.type === undefined || msg.type === "text" ? msg.text?.body : "") ?? "";
+          const lang = detectTextLanguage(bodyText);
 
           const { created } = await repo.recordWhatsAppMessage({
             clinicId: clinic.id,
@@ -140,65 +147,81 @@ export async function POST(request: NextRequest) {
             peerPhoneE164: peerPhone,
             messageCategory: "service",
             deliveryStatus: "delivered",
-            detectedLanguage: triage.language,
+            detectedLanguage: lang.language,
           });
 
           if (!created) {
             processed.push({
               metaMessageId: msg.id,
               duplicate: true,
-              kind: triage.kind,
-              language: triage.language,
-              replyText: triage.replyText,
+              kind: "duplicate",
+              language: lang.language,
+              replyText: "",
             });
             continue;
           }
 
-          let callbackId: string | undefined;
-          if (triage.kind !== "emergency") {
-            const cbPlan = planBooking({
-              bookingMode: "callback_queue",
-              hours,
-              service: { durationMinutes: 30, bufferMinutes: 0 },
-              existing: [],
-              now,
-              callbackSlaMinutes: clinic.default_callback_sla_minutes,
-            });
-            const { callback } = await repo.createCallback({
-              clinicId: clinic.id,
-              idempotencyKey: buildIdempotencyKey(msg.id, "whatsapp_inbound"),
-              source: "whatsapp",
-              requestType: triage.requestType,
-              callerName: contactName,
-              callerPhoneE164: peerPhone,
-              preferredWindow: triage.kind === "medication_staff_only" ? "Staff medication follow-up" : "WhatsApp reply received",
-              preferredLanguage: triage.language,
-              isAfterHours: cbPlan.isAfterHours,
-              urgencyFlag: triage.urgencyFlag,
-              responseDueAt: cbPlan.kind === "callback_request" ? (cbPlan.responseDueAt?.toISOString() ?? null) : null,
-            });
-            callbackId = callback.id;
-          }
+          void markReadWithTyping(clinic, msg.id);
 
+          const turn = bodyText.trim()
+            ? await runAgentTurn({
+                repo,
+                clinic,
+                peerPhoneE164: peerPhone,
+                contactName,
+                text: bodyText,
+                messageId: msg.id,
+                now: new Date(),
+                brain,
+              })
+            : null;
+          const replyText = turn?.replyText ?? NON_TEXT_REPLY;
+
+          const sent = await sendWhatsAppSessionText({
+            clinic,
+            toPhoneE164: peerPhone,
+            body: replyText,
+            replyToMessageId: msg.id,
+          });
+          await repo.recordWhatsAppMessage({
+            clinicId: clinic.id,
+            callbackRequestId: turn?.callbackId ?? null,
+            metaMessageId: sent.metaMessageId,
+            direction: "outbound",
+            peerPhoneE164: peerPhone,
+            messageCategory: "service",
+            deliveryStatus: sent.status === "failed" ? "failed" : "sent",
+            detectedLanguage: turn?.language ?? lang.language,
+          });
+
+          const kind = turn?.outcome ?? "non_text";
           await repo.recordAuditEvent({
             clinicId: clinic.id,
-            eventType: `whatsapp.inbound.${triage.kind}`,
-            entityType: callbackId ? "callback_request" : "whatsapp_message",
-            entityId: callbackId ?? null,
+            eventType: `whatsapp.agent.${kind}`,
+            entityType: turn?.callbackId ? "callback_request" : turn?.appointmentId ? "appointment" : "whatsapp_message",
+            entityId: turn?.callbackId ?? turn?.appointmentId ?? null,
             metadata: {
-              language: triage.language,
-              code_switching: triage.codeSwitching,
-              urgency_flag: triage.urgencyFlag,
+              language: turn?.language ?? lang.language,
+              code_switching: turn?.codeSwitching ?? lang.codeSwitching,
+              urgency_flag: turn?.urgencyFlag ?? "routine",
+              brain: turn?.brain ?? "none",
+              brain_fallback: turn?.brainFallback ?? false,
+              model_reply_rejected: turn?.modelReplyRejected ?? null,
+              reply_status: sent.status,
+              reply_dry_run: sent.dryRun,
             },
           });
 
           processed.push({
             metaMessageId: msg.id,
             duplicate: false,
-            kind: triage.kind,
-            language: triage.language,
-            replyText: triage.replyText,
-            callbackId,
+            kind,
+            language: turn?.language ?? lang.language,
+            replyText,
+            callbackId: turn?.callbackId,
+            appointmentId: turn?.appointmentId,
+            replySent: sent.status !== "failed",
+            dryRun: sent.dryRun,
           });
         }
       }

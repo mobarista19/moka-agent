@@ -1942,3 +1942,10 @@ aside.sidebar.collapsed footer {
     color: #000000 !important;
   }
 }
+
+/* Handoff note the WhatsApp assistant leaves on a callback (booking details only). */
+.staff-note {
+  display: block;
+  margin-top: 0.25rem;
+  font-style: italic;
+}

@@ -173,6 +173,22 @@ export type CallbackRequestRow = {
   response_due_at: string | null;
   escalated_at: string | null;
   closed_at: string | null;
+  /** Agent handoff note: booking details only, never symptoms (migration 0005). */
+  staff_note?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AgentConversationStage = "idle" | "awaiting_slot_choice" | "awaiting_name";
+
+/** Short-lived WhatsApp agent booking state (migration 0005). No message text. */
+export type WhatsAppAgentConversationRow = {
+  id: string;
+  clinic_id: string;
+  peer_phone_e164: string;
+  stage: AgentConversationStage;
+  state_json: Json;
+  expires_at: string;
   created_at: string;
   updated_at: string;
 };
@@ -270,6 +286,10 @@ export type Database = {
       callback_requests: TableDef<
         CallbackRequestRow,
         "clinic_id" | "idempotency_key" | "source" | "request_type" | "caller_phone_e164"
+      >;
+      whatsapp_agent_conversations: TableDef<
+        WhatsAppAgentConversationRow,
+        "clinic_id" | "peer_phone_e164" | "expires_at"
       >;
       whatsapp_messages: TableDef<
         WhatsAppMessageRow,

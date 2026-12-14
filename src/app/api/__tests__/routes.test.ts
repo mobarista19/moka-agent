@@ -60,6 +60,10 @@ beforeEach(() => {
   process.env.WHATSAPP_VERIFY_TOKEN = TEST_WA_VERIFY;
   process.env.CRON_SECRET = TEST_CRON_SECRET;
   delete process.env.TWILIO_WEBHOOK_BASE_URL;
+  // The WhatsApp agent must use its offline rules brain and never send in tests.
+  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.MOKA_AGENT_MODEL;
+  delete process.env.MOKA_AGENT_SEND_REPLIES;
   getDemoRepository().reset();
 });
 
@@ -334,7 +338,7 @@ describe("Meta WhatsApp webhook (/api/webhooks/whatsapp)", () => {
     );
     expect(badPost.status).toBe(401);
 
-    // First delivery creates callback with mixed language detected
+    // First delivery: the agent offers live slots (the GP books directly), in dry-run
     const res1 = await whatsappPost(
       new NextRequest("http://localhost:3000/api/webhooks/whatsapp", {
         method: "POST",
@@ -343,12 +347,21 @@ describe("Meta WhatsApp webhook (/api/webhooks/whatsapp)", () => {
       }),
     );
     expect(res1.status).toBe(200);
-    const json1 = (await res1.json()) as {
-      processed: Array<{ duplicate: boolean; language: string; callbackId?: string }>;
+    type Processed = {
+      duplicate: boolean;
+      kind: string;
+      language: string;
+      replyText: string;
+      callbackId?: string;
+      appointmentId?: string;
+      dryRun?: boolean;
     };
+    const json1 = (await res1.json()) as { processed: Processed[] };
     expect(json1.processed[0]!.duplicate).toBe(false);
     expect(json1.processed[0]!.language).toBe("mixed");
-    expect(json1.processed[0]!.callbackId).toBeTruthy();
+    expect(json1.processed[0]!.kind).toBe("slots_offered");
+    expect(json1.processed[0]!.replyText).toContain("AI assistant");
+    expect(json1.processed[0]!.dryRun).toBe(true);
 
     // Duplicate delivery with same wamid does not create a second callback
     const res2 = await whatsappPost(
@@ -360,6 +373,71 @@ describe("Meta WhatsApp webhook (/api/webhooks/whatsapp)", () => {
     );
     const json2 = (await res2.json()) as { processed: Array<{ duplicate: boolean }> };
     expect(json2.processed[0]!.duplicate).toBe(true);
+
+    // The conversation carries on: pick a slot, give a name, get booked.
+    const send = async (id: string, body: string) => {
+      const p = JSON.parse(raw) as typeof payload;
+      p.entry[0]!.changes[0]!.value.messages[0]!.id = id;
+      p.entry[0]!.changes[0]!.value.messages[0]!.text.body = body;
+      const r = JSON.stringify(p);
+      const res = await whatsappPost(
+        new NextRequest("http://localhost:3000/api/webhooks/whatsapp", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-hub-signature-256": computeWhatsAppSignature(TEST_WA_SECRET, r),
+          },
+          body: r,
+        }),
+      );
+      return ((await res.json()) as { processed: Processed[] }).processed[0]!;
+    };
+    expect((await send("wamid.code_switch_002", "1")).kind).toBe("asked_for_name");
+    const booked = await send("wamid.code_switch_003", "Neo Motsumi");
+    expect(booked.kind).toBe("appointment_booked");
+    expect(booked.appointmentId).toBeTruthy();
+  });
+
+  it("queues a callback with a staff note when the clinic confirms bookings by phone", async () => {
+    await getDemoRepository().updateClinicSettings(SANDBOX_CLINIC_IDS.gp, { bookingMode: "callback_queue" });
+    const payload = {
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                metadata: { phone_number_id: "wa_sandbox_soweto_gp" },
+                contacts: [{ profile: { name: "Kagiso Molefe" }, wa_id: "27110006666" }],
+                messages: [
+                  {
+                    id: "wamid.callback_queue_001",
+                    from: "27110006666",
+                    type: "text",
+                    text: { body: "Can I book an appointment for Friday afternoon? My knee is sore" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const raw = JSON.stringify(payload);
+    const res = await whatsappPost(
+      new NextRequest("http://localhost:3000/api/webhooks/whatsapp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-hub-signature-256": computeWhatsAppSignature(TEST_WA_SECRET, raw),
+        },
+        body: raw,
+      }),
+    );
+    const json = (await res.json()) as { processed: Array<{ kind: string; callbackId?: string }> };
+    expect(json.processed[0]!.kind).toBe("callback_logged");
+    const cb = await getDemoRepository().getCallback(SANDBOX_CLINIC_IDS.gp, json.processed[0]!.callbackId!);
+    expect(cb?.staff_note).toContain("Prefers: Fri");
+    expect(cb?.staff_note).not.toContain("knee");
   });
 });
 

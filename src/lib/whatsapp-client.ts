@@ -95,6 +95,86 @@ export async function sendNeutralWhatsAppTemplate(
 }
 
 // ---------------------------------------------------------------------------
+// Free-form session replies (the WhatsApp agent)
+// ---------------------------------------------------------------------------
+
+/**
+ * Real sends need all three: a Meta token, a live (non-sandbox) clinic number,
+ * and MOKA_AGENT_SEND_REPLIES=true. The flag keeps replies in dry-run until the
+ * practice decides to switch the agent on, even where a token is configured
+ * for the neutral templates.
+ */
+export function agentRepliesLive(clinic: ClinicRow): boolean {
+  return Boolean(
+    process.env.WHATSAPP_ACCESS_TOKEN &&
+      clinic.whatsapp_phone_number_id &&
+      !clinic.is_sandbox &&
+      process.env.MOKA_AGENT_SEND_REPLIES === "true",
+  );
+}
+
+export interface SendSessionTextInput {
+  clinic: ClinicRow;
+  toPhoneE164: string;
+  body: string;
+  /** The inbound message being answered; shown as a quoted reply in WhatsApp. */
+  replyToMessageId?: string;
+}
+
+/**
+ * Sends a free-form text reply inside the 24-hour customer-service window that
+ * the patient's own message opened. Never throws.
+ */
+export async function sendWhatsAppSessionText(input: SendSessionTextInput): Promise<SendTemplateResult> {
+  if (!agentRepliesLive(input.clinic)) {
+    return { metaMessageId: `sandbox_wamid_${randomUUID()}`, status: "sent", dryRun: true };
+  }
+  const token = process.env.WHATSAPP_ACCESS_TOKEN!;
+  const phoneNumberId = input.clinic.whatsapp_phone_number_id!;
+  try {
+    const res = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: input.toPhoneE164.replace(/[^\d]/g, ""),
+        ...(input.replyToMessageId ? { context: { message_id: input.replyToMessageId } } : {}),
+        type: "text",
+        text: { preview_url: false, body: input.body.slice(0, 4096) },
+      }),
+    });
+    if (!res.ok) return { metaMessageId: `failed_wamid_${randomUUID()}`, status: "failed", dryRun: false };
+    const json = (await res.json()) as { messages?: Array<{ id?: string }> };
+    return { metaMessageId: json.messages?.[0]?.id ?? `wamid_${randomUUID()}`, status: "sent", dryRun: false };
+  } catch {
+    return { metaMessageId: `failed_wamid_${randomUUID()}`, status: "failed", dryRun: false };
+  }
+}
+
+/**
+ * Marks the patient's message as read and shows "typing…" while the agent
+ * works, so the reply feels attended to. Best effort; never throws.
+ */
+export async function markReadWithTyping(clinic: ClinicRow, inboundMessageId: string): Promise<void> {
+  if (!agentRepliesLive(clinic)) return;
+  try {
+    await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${clinic.whatsapp_phone_number_id}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        status: "read",
+        message_id: inboundMessageId,
+        typing_indicator: { type: "text" },
+      }),
+    });
+  } catch {
+    // Typing indicator is cosmetic.
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Inbound text language & intent helper (English, Setswana, code-switching)
 // ---------------------------------------------------------------------------
 

@@ -43,6 +43,7 @@ import type {
   UrgencyFlag,
   WalkInQueueRow,
   WalkInStatus,
+  WhatsAppAgentConversationRow,
   WhatsAppMessageRow,
 } from "../supabase/types";
 import {
@@ -57,6 +58,7 @@ import {
   type MokaRepository,
   type PatientWithGuardians,
   RepoError,
+  type SaveAgentConversationInput,
   type UpdateCallbackInput,
   type UpdateClinicSettingsInput,
   type UpdateStaffProfileInput,
@@ -119,6 +121,7 @@ export class DemoMemoryRepository implements MokaRepository {
   private callLogs = new Map<string, CallLogRow>();
   private callbacks = new Map<string, CallbackRequestRow>();
   private whatsappMessages = new Map<string, WhatsAppMessageRow>();
+  private agentConversations = new Map<string, WhatsAppAgentConversationRow>();
   private auditEvents: AuditEventRow[] = [];
   private staffProfiles = new Map<string, StaffProfile>();
   private checkoutHandoffs = new Map<string, CheckoutHandoffCard>();
@@ -139,6 +142,7 @@ export class DemoMemoryRepository implements MokaRepository {
     this.callLogs.clear();
     this.callbacks.clear();
     this.whatsappMessages.clear();
+    this.agentConversations.clear();
     this.auditEvents = [];
     this.staffProfiles.clear();
     this.checkoutHandoffs.clear();
@@ -1221,6 +1225,7 @@ export class DemoMemoryRepository implements MokaRepository {
       response_due_at: input.responseDueAt,
       escalated_at: null,
       closed_at: null,
+      staff_note: input.staffNote ?? null,
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -1284,6 +1289,42 @@ export class DemoMemoryRepository implements MokaRepository {
         return;
       }
     }
+  }
+
+  async getAgentConversation(
+    clinicId: string,
+    peerPhoneE164: string,
+  ): Promise<WhatsAppAgentConversationRow | null> {
+    const key = `${clinicId}|${peerPhoneE164}`;
+    const row = this.agentConversations.get(key);
+    if (!row) return null;
+    if (Date.parse(row.expires_at) <= Date.now()) {
+      this.agentConversations.delete(key);
+      return null;
+    }
+    return row;
+  }
+
+  async saveAgentConversation(input: SaveAgentConversationInput): Promise<WhatsAppAgentConversationRow> {
+    const key = `${input.clinicId}|${input.peerPhoneE164}`;
+    const existing = this.agentConversations.get(key);
+    const nowIso = new Date().toISOString();
+    const row: WhatsAppAgentConversationRow = {
+      id: existing?.id ?? randomUUID(),
+      clinic_id: input.clinicId,
+      peer_phone_e164: input.peerPhoneE164,
+      stage: input.stage,
+      state_json: input.stateJson,
+      expires_at: input.expiresAt,
+      created_at: existing?.created_at ?? nowIso,
+      updated_at: nowIso,
+    };
+    this.agentConversations.set(key, row);
+    return row;
+  }
+
+  async clearAgentConversation(clinicId: string, peerPhoneE164: string): Promise<void> {
+    this.agentConversations.delete(`${clinicId}|${peerPhoneE164}`);
   }
 
   async listWhatsAppMessages(clinicId: string, limit = 50): Promise<WhatsAppMessageRow[]> {

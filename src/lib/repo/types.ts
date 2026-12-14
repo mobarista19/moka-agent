@@ -35,6 +35,8 @@ import type {
   WalkInPriority,
   WalkInQueueRow,
   WalkInStatus,
+  WhatsAppAgentConversationRow,
+  AgentConversationStage,
   WhatsAppMessageRow,
 } from "../supabase/types";
 
@@ -76,6 +78,17 @@ export interface CreateCallbackInput {
   isAfterHours: boolean;
   urgencyFlag: UrgencyFlag;
   responseDueAt: string | null;
+  /** Agent handoff note. Booking details only, never the patient's own words. */
+  staffNote?: string | null;
+}
+
+export interface SaveAgentConversationInput {
+  clinicId: string;
+  peerPhoneE164: string;
+  stage: AgentConversationStage;
+  /** Structured booking state only. Never raw message text. */
+  stateJson: Json;
+  expiresAt: string;
 }
 
 export interface UpsertPatientInput {
@@ -296,6 +309,11 @@ export interface MokaRepository {
     input: CreateWhatsAppMessageInput,
   ): Promise<{ message: WhatsAppMessageRow; created: boolean }>;
   updateWhatsAppDeliveryStatus(metaMessageId: string, status: DeliveryStatus): Promise<void>;
+
+  // WhatsApp agent booking state (webhook-only; no message text)
+  getAgentConversation(clinicId: string, peerPhoneE164: string): Promise<WhatsAppAgentConversationRow | null>;
+  saveAgentConversation(input: SaveAgentConversationInput): Promise<WhatsAppAgentConversationRow>;
+  clearAgentConversation(clinicId: string, peerPhoneE164: string): Promise<void>;
   listWhatsAppMessages(clinicId: string, limit?: number): Promise<WhatsAppMessageRow[]>;
 
   // Clinic settings (owner/admin only)
