@@ -39,7 +39,7 @@ export async function PATCH(
       eventType: "walk_in.status_updated",
       entityType: "walk_in_queue",
       entityId: updated.id,
-      metadata: { status: updated.status },
+      metadata: { status: updated.status, acted_by_member_id: staff.memberId },
     });
 
     return NextResponse.json({ walkIn: updated });

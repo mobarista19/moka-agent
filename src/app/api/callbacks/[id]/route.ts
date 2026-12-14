@@ -16,6 +16,8 @@ const ALLOWED_STATUSES: CallbackStatus[] = [
   "escalated",
 ];
 
+const RESOLVING_STATUSES: CallbackStatus[] = ["contacted", "confirmed_visit", "closed"];
+
 interface PatchCallbackBody {
   status?: CallbackStatus;
   claim?: boolean;
@@ -41,9 +43,19 @@ export async function PATCH(
     }
 
     const repo = getStaffRepository(staff.accessToken);
+    const isClaiming = Boolean(body.claim) || body.status === "claimed";
+    const isResolving = body.status !== undefined && RESOLVING_STATUSES.includes(body.status);
+    let assignedToMemberId: string | undefined;
+    if (isClaiming) {
+      assignedToMemberId = staff.memberId;
+    } else if (isResolving) {
+      // Attribute the resolution to whoever handled it, unless already assigned.
+      const existing = await repo.getCallback(staff.clinicId, id);
+      if (existing && !existing.assigned_to_member_id) assignedToMemberId = staff.memberId;
+    }
     const updated = await repo.updateCallback(staff.clinicId, id, {
       status: body.status ?? (body.claim ? "claimed" : undefined),
-      assignedToMemberId: body.claim || body.status === "claimed" ? staff.memberId : undefined,
+      assignedToMemberId,
     });
 
     if (!updated) {
@@ -56,7 +68,7 @@ export async function PATCH(
       eventType: "callback.updated",
       entityType: "callback_request",
       entityId: updated.id,
-      metadata: { status: updated.status },
+      metadata: { status: updated.status, acted_by_member_id: staff.memberId },
     });
 
     return NextResponse.json({ callback: updated });

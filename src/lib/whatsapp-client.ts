@@ -17,7 +17,8 @@ export type ApprovedTemplateName =
   | "appointment_confirmed_neutral"
   | "appointment_reminder_neutral"
   | "callback_queued_neutral"
-  | "staff_followup_neutral";
+  | "staff_followup_neutral"
+  | "invoice_statement_neutral";
 
 export interface SendTemplateInput {
   clinic: ClinicRow;

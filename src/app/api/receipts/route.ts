@@ -79,6 +79,7 @@ export async function POST(request: NextRequest) {
         receipt_number: receipt.receipt_number,
         amount_zar: receipt.amount_zar,
         payment_method: receipt.payment_method,
+        acted_by_member_id: staff.memberId,
       },
     });
 

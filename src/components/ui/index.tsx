@@ -116,7 +116,8 @@ export function Dialog({
   children,
   close,
   error,
-}: Content & { close: () => void; error: string | null }) {
+  wide = false,
+}: Content & { close: () => void; error: string | null; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = ref.current!;
@@ -126,7 +127,7 @@ export function Dialog({
   return (
     <dialog
       aria-label="Reception form"
-      className="glass shadow-float"
+      className={"glass shadow-float" + (wide ? " dialog-wide" : "")}
       ref={ref}
       onCancel={close}
       onClick={(e) => {
@@ -190,6 +191,31 @@ export const Toast = ({ children }: Content) => (
     {children}
   </div>
 );
+const TRAFFIC_LABEL = {
+  green: "On track",
+  yellow: "Needs attention",
+  red: "Urgent",
+  aqua: "Info",
+} as const;
+export function TrafficDot({
+  tone,
+  size = "md",
+  title,
+}: {
+  tone: "green" | "yellow" | "red" | "aqua";
+  size?: "sm" | "md";
+  title?: string;
+}) {
+  const label = title ?? TRAFFIC_LABEL[tone];
+  return (
+    <span
+      className={`tl-dot tl-${tone} tl-${size}`}
+      role="img"
+      aria-label={label}
+      title={label}
+    />
+  );
+}
 export const BrailleSpinner = () => (
   <span role="status" aria-label="Loading" className="braille-frame" />
 );
