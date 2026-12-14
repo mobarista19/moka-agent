@@ -20,6 +20,7 @@ import InboxView from "./InboxView";
 import TodayView from "./TodayView";
 import ScheduleView from "./ScheduleView";
 import PatientsView from "./PatientsView";
+import CodesView from "./CodesView";
 import ScriptsCertsView from "./ScriptsCertsView";
 import VisitNotesView from "./VisitNotesView";
 import InsightsView from "./InsightsView";
@@ -39,6 +40,7 @@ const TAB_META: Record<TabKey, { title: string; cta: string }> = {
   today: { title: "Today", cta: "+ Walk-in" },
   schedule: { title: "Schedule", cta: "Batch Reminders" },
   patients: { title: "Patients", cta: "+ Add Patient" },
+  codes: { title: "ICD-10 Codes", cta: "+ Walk-in" },
   scripts: { title: "Scripts & Certs", cta: "Print Document" },
   notes: { title: "Visit Notes", cta: "Scripts & Certs" },
   insights: { title: "Insights", cta: "+ Walk-in" },
@@ -51,6 +53,7 @@ const VIEWS: Record<TabKey, (props: { model: Dashboard }) => ReactNode> = {
   today: TodayView,
   schedule: ScheduleView,
   patients: PatientsView,
+  codes: CodesView,
   scripts: ScriptsCertsView,
   notes: VisitNotesView,
   insights: InsightsView,
@@ -99,6 +102,7 @@ export default function DashboardShell() {
     switch (activeTab) {
       case "home":
       case "today":
+      case "codes":
       case "insights":
         setActiveModal("walkin");
         break;

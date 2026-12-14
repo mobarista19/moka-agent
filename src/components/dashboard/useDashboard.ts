@@ -56,6 +56,7 @@ const TAB_KEYS: readonly TabKey[] = [
   "today",
   "schedule",
   "patients",
+  "codes",
   "scripts",
   "notes",
   "insights",
@@ -1251,6 +1252,7 @@ export default function useDashboard() {
     clinic?.invoice_sender_channel ?? "whatsapp";
   return {
     clinicId,
+    headers,
     activeModal,
     setActiveModal,
     modal,
