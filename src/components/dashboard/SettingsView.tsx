@@ -12,6 +12,13 @@ import {
   SettingsRow,
 } from "@/components/ui";
 import {
+  IconSchedule,
+  IconCopy,
+  IconUsers,
+  IconShield,
+} from "@/components/icons";
+import { initials } from "./PageBits";
+import {
   DEFAULT_PMS_CLIPBOARD_TEMPLATE,
   SA_PMS_PRESETS,
   type PmsPresetId,
@@ -124,14 +131,18 @@ export default function SettingsView({ model }: { model: Dashboard }) {
   }
 
   return (
-    <div className="settings">
+    <div className="settings pg pg-settings">
       <form id="settings" onSubmit={saveSettings}>
         {!canSaveClinicSettings(role) && (
           <p className="notice danger">
             Owner or admin only — reception cannot save settings (403).
           </p>
         )}
-        <SettingsSection title="Packages & Booking Mode">
+        <SettingsSection
+          title="Packages & booking mode"
+          icon={<IconSchedule size={14} />}
+          tone="green"
+        >
           <SettingsGroup>
             <SettingsRow label="Booking mode">
               <Select
@@ -205,7 +216,11 @@ export default function SettingsView({ model }: { model: Dashboard }) {
           </SettingsGroup>
         </SettingsSection>
 
-        <SettingsSection title="Multi-PMS Bridge & Fees">
+        <SettingsSection
+          title="Multi-PMS bridge & fees"
+          icon={<IconCopy size={14} />}
+          tone="blue"
+        >
           <SettingsGroup>
             <SettingsRow label="PMS preset">
               <Select
@@ -333,7 +348,11 @@ export default function SettingsView({ model }: { model: Dashboard }) {
         </SettingsSection>
       </form>
 
-      <SettingsSection title="Team & Staff Profiles">
+      <SettingsSection
+        title="Team & staff profiles"
+        icon={<IconUsers size={14} />}
+        tone="violet"
+      >
         <SettingsGroup>
           {staffProfiles.length === 0 && (
             <p className="py-3">No staff profiles loaded yet.</p>
@@ -346,6 +365,9 @@ export default function SettingsView({ model }: { model: Dashboard }) {
             ].filter((v): v is string => v !== null);
             return (
               <div key={s.id} className="op-row">
+                <span className="sb-avatar" aria-hidden="true">
+                  {initials(s.name)}
+                </span>
                 <div className="grow">
                   <div className="line">
                     <strong>{s.name}</strong>
@@ -455,16 +477,20 @@ export default function SettingsView({ model }: { model: Dashboard }) {
           ) : (
             <div className="mt-4">
               <Button variant="outline" onClick={() => setAdding(true)}>
-                + Add Staff Member
+                + Add staff member
               </Button>
             </div>
           ))}
       </SettingsSection>
 
-      <SettingsSection title="Diagnostics & Activity">
+      <SettingsSection
+        title="Diagnostics & activity"
+        icon={<IconShield size={14} />}
+        tone="orange"
+      >
         <div className="font-mono text-sm">
           <section>
-            <h2>Zero-PII Audit Trail</h2>
+            <h2>Zero-PII audit trail</h2>
             <p>
               Logs IDs and event types only — personal names, phone numbers, and
               IDs are scrubbed automatically.
@@ -487,7 +513,7 @@ export default function SettingsView({ model }: { model: Dashboard }) {
           </section>
         </div>
         <section>
-          <h2>Recent WhatsApp Activity ({whatsappMessages.length})</h2>
+          <h2>Recent WhatsApp activity ({whatsappMessages.length})</h2>
           <ul>
             {whatsappMessages.length === 0 ? (
               <li>No WhatsApp messages recorded yet.</li>
