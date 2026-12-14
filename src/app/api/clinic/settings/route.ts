@@ -17,15 +17,16 @@ export async function GET(request: NextRequest) {
   try {
     const staff = await requireStaffIdentity(request);
     const repo = getStaffRepository(staff.accessToken);
-    const [clinic, auditEvents, whatsappMessages] = await Promise.all([
+    const [clinic, auditEvents, whatsappMessages, callLogs] = await Promise.all([
       repo.getClinicById(staff.clinicId),
       repo.listAuditEvents(staff.clinicId, 20),
       repo.listWhatsAppMessages(staff.clinicId, 20),
+      repo.listCallLogs(staff.clinicId, 50),
     ]);
     if (!clinic) {
       return NextResponse.json({ error: "Clinic not found" }, { status: 404 });
     }
-    return NextResponse.json({ clinic, staff, mode: repo.mode, auditEvents, whatsappMessages });
+    return NextResponse.json({ clinic, staff, mode: repo.mode, auditEvents, whatsappMessages, callLogs });
   } catch (err) {
     if (err instanceof StaffAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.statusCode });

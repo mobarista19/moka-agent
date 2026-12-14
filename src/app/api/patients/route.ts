@@ -10,6 +10,14 @@ import { requireStaffIdentity, StaffAuthError } from "@/lib/staff-auth";
 import type { PaymentType } from "@/lib/supabase/types";
 
 const PHONE_E164_RE = /^\+\d{9,15}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** undefined keeps the stored value; null / blank clears it; strings are trimmed and capped. */
+function optionalTrimmed(value: unknown, max: number): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") return null;
+  return value.trim().slice(0, max) || null;
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -37,6 +45,9 @@ interface UpsertPatientBody {
   guardianName?: string | null;
   guardianPhoneE164?: string | null;
   guardianRelationship?: string | null;
+  preferredPharmacyName?: string | null;
+  preferredPharmacyEmail?: string | null;
+  preferredPharmacyPhone?: string | null;
 }
 
 export async function POST(request: NextRequest) {
@@ -58,6 +69,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const preferredPharmacyName = optionalTrimmed(body.preferredPharmacyName, 120);
+    const preferredPharmacyEmail = optionalTrimmed(body.preferredPharmacyEmail, 200);
+    const preferredPharmacyPhone = optionalTrimmed(body.preferredPharmacyPhone, 30);
+    if (preferredPharmacyEmail && !EMAIL_RE.test(preferredPharmacyEmail)) {
+      return NextResponse.json({ error: "Preferred pharmacy email looks invalid." }, { status: 400 });
+    }
+
     const repo = getStaffRepository(staff.accessToken);
     const patient = await repo.upsertPatient({
       clinicId: staff.clinicId,
@@ -71,6 +89,9 @@ export async function POST(request: NextRequest) {
       guardianName: body.guardianName,
       guardianPhoneE164: body.guardianPhoneE164,
       guardianRelationship: body.guardianRelationship,
+      preferredPharmacyName,
+      preferredPharmacyEmail,
+      preferredPharmacyPhone,
     });
 
     await repo.recordAuditEvent({
@@ -82,6 +103,7 @@ export async function POST(request: NextRequest) {
       metadata: {
         payment_type: patient.payment_type,
         has_guardian: patient.guardians.length > 0,
+        has_preferred_pharmacy: Boolean(patient.preferred_pharmacy_email || patient.preferred_pharmacy_name),
       },
     });
 

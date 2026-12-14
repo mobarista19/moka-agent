@@ -62,6 +62,7 @@ export async function POST(request: NextRequest) {
       paymentType: body.paymentType ?? "unknown",
       medicalAidScheme: body.paymentType === "medical_aid" ? (body.medicalAidScheme?.trim() || null) : null,
       priority,
+      checkedInByMemberId: staff.memberId,
     });
 
     await repo.recordAuditEvent({
@@ -70,7 +71,11 @@ export async function POST(request: NextRequest) {
       eventType: "walk_in.checked_in",
       entityType: "walk_in_queue",
       entityId: walkIn.id,
-      metadata: { priority: walkIn.priority, payment_type: walkIn.payment_type },
+      metadata: {
+        priority: walkIn.priority,
+        payment_type: walkIn.payment_type,
+        acted_by_member_id: staff.memberId,
+      },
     });
 
     return NextResponse.json({ walkIn }, { status: 201 });

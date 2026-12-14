@@ -1,3 +1,5 @@
+import type { CheckoutHandoffCard, CreateCheckoutHandoffInput } from "../clinical/checkout-handoff";
+import type { StaffProfile } from "../staff/profiles";
 import type {
   AppointmentRow,
   AppointmentSource,
@@ -18,6 +20,7 @@ import type {
   GuardianRow,
   Json,
   MessageCategory,
+  MemberRole,
   MessageDirection,
   PatientRow,
   PaymentType,
@@ -82,6 +85,9 @@ export interface UpsertPatientInput {
   guardianName?: string | null;
   guardianPhoneE164?: string | null;
   guardianRelationship?: string | null;
+  preferredPharmacyName?: string | null;
+  preferredPharmacyEmail?: string | null;
+  preferredPharmacyPhone?: string | null;
 }
 
 export interface PatientWithGuardians extends PatientRow {
@@ -95,7 +101,27 @@ export interface CreateWalkInInput {
   paymentType?: PaymentType;
   medicalAidScheme?: string | null;
   priority?: WalkInPriority;
+  checkedInByMemberId?: string | null;
 }
+
+export interface CreateStaffProfileInput {
+  name: string;
+  role: MemberRole;
+  title?: string;
+  hpcsaNumber?: string | null;
+  bhfNumber?: string | null;
+}
+
+export interface UpdateStaffProfileInput {
+  name?: string;
+  role?: MemberRole;
+  title?: string;
+  hpcsaNumber?: string | null;
+  bhfNumber?: string | null;
+  isActive?: boolean;
+}
+
+export type { CheckoutHandoffCard, CreateCheckoutHandoffInput, StaffProfile };
 
 export interface CreateCashReceiptInput {
   clinicId: string;
@@ -274,4 +300,22 @@ export interface MokaRepository {
 
   // Overdue SLA escalation sweep (cron)
   escalateOverdueCallbacks(nowIso: string): Promise<CallbackRequestRow[]>;
+
+  // Staff profiles (team roster; owner/admin manage, enforced by route)
+  listStaffProfiles(clinicId: string): Promise<StaffProfile[]>;
+  createStaffProfile(clinicId: string, input: CreateStaffProfileInput): Promise<StaffProfile>;
+  updateStaffProfile(
+    clinicId: string,
+    staffId: string,
+    patch: UpdateStaffProfileInput,
+  ): Promise<StaffProfile | null>;
+
+  // Clinician -> reception checkout handoffs (no clinical notes)
+  listCheckoutHandoffs(clinicId: string): Promise<CheckoutHandoffCard[]>;
+  createCheckoutHandoff(clinicId: string, input: CreateCheckoutHandoffInput): Promise<CheckoutHandoffCard>;
+  completeCheckoutHandoff(
+    clinicId: string,
+    handoffId: string,
+    completedByMemberId: string,
+  ): Promise<CheckoutHandoffCard | null>;
 }

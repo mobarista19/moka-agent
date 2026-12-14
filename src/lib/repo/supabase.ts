@@ -10,7 +10,14 @@
  *   - Verified webhooks pass `createServiceRoleClient(proof)` -> signature checked first.
  */
 
+import { randomUUID } from "node:crypto";
 import { isDuplicateError, isOverlapError } from "../booking";
+import {
+  buildCheckoutHandoffCard,
+  type CheckoutHandoffCard,
+  type CreateCheckoutHandoffInput,
+} from "../clinical/checkout-handoff";
+import type { StaffProfile } from "../staff/profiles";
 import { sanitisePmsPortalUrl } from "../pms/adapter";
 import { sanitizeAuditMetadata } from "../safety";
 import { parseBusinessHours } from "../timezone";
@@ -23,6 +30,7 @@ import type {
   CallLogRow,
   CashReceiptRow,
   ClinicalNoteRow,
+  ClinicMemberRow,
   ClinicRow,
   DeliveryStatus,
   Json,
@@ -39,6 +47,7 @@ import {
   type CreateCallbackInput,
   type CreateCashReceiptInput,
   type CreateClinicalNoteInput,
+  type CreateStaffProfileInput,
   type CreateWalkInInput,
   type CreateWhatsAppMessageInput,
   type MokaRepository,
@@ -46,9 +55,51 @@ import {
   RepoError,
   type UpdateCallbackInput,
   type UpdateClinicSettingsInput,
+  type UpdateStaffProfileInput,
   type UpsertCallLogInput,
   type UpsertPatientInput,
 } from "./types";
+
+/**
+ * Checkout handoffs have no Postgres table yet (pending migration). Until then
+ * they live in a process-level, clinic-scoped store so the dashboard works in
+ * live mode on a single always-on server. Cards hold no clinical notes.
+ */
+const globalForHandoffs = globalThis as unknown as {
+  __mokaCheckoutHandoffs?: Map<string, CheckoutHandoffCard>;
+};
+function handoffStore(): Map<string, CheckoutHandoffCard> {
+  if (!globalForHandoffs.__mokaCheckoutHandoffs) {
+    globalForHandoffs.__mokaCheckoutHandoffs = new Map();
+  }
+  return globalForHandoffs.__mokaCheckoutHandoffs;
+}
+
+function titleForRole(role: ClinicMemberRow["role"]): string {
+  switch (role) {
+    case "owner":
+      return "Owner / Clinician";
+    case "clinician":
+      return "Clinician";
+    case "admin":
+      return "Practice Admin";
+    case "reception":
+      return "Reception";
+  }
+}
+
+function memberToStaffProfile(member: ClinicMemberRow): StaffProfile {
+  return {
+    id: member.id,
+    clinicId: member.clinic_id,
+    name: member.display_name ?? "Clinic Staff",
+    role: member.role,
+    title: titleForRole(member.role),
+    hpcsaNumber: null,
+    bhfNumber: null,
+    isActive: member.is_active,
+  };
+}
 
 function throwIfError(error: { message: string; code?: string } | null): void {
   if (!error) return;
@@ -317,6 +368,8 @@ export class SupabaseRepository implements MokaRepository {
         medical_aid_scheme: input.medicalAidScheme ?? null,
         priority: input.priority ?? "standard",
         status: "waiting",
+        // Only sent when provided so databases without the column keep working.
+        ...(input.checkedInByMemberId ? { checked_in_by_member_id: input.checkedInByMemberId } : {}),
       })
       .select("*")
       .single();
@@ -697,5 +750,92 @@ export class SupabaseRepository implements MokaRepository {
       }
     }
     return results;
+  }
+
+  async listStaffProfiles(clinicId: string): Promise<StaffProfile[]> {
+    const { data, error } = await this.client
+      .from("clinic_members")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .order("created_at", { ascending: true });
+    throwIfError(error);
+    return (data ?? []).map(memberToStaffProfile);
+  }
+
+  async createStaffProfile(_clinicId: string, _input: CreateStaffProfileInput): Promise<StaffProfile> {
+    // clinic_members rows require a Supabase Auth user_id; staff must be invited
+    // through Supabase Auth first (not yet wired in Phase 1).
+    throw new RepoError(
+      "Adding staff in live mode requires a Supabase Auth invite (not yet supported)",
+      "501",
+    );
+  }
+
+  async updateStaffProfile(
+    clinicId: string,
+    staffId: string,
+    patch: UpdateStaffProfileInput,
+  ): Promise<StaffProfile | null> {
+    const update: Partial<ClinicMemberRow> = {};
+    if (patch.role !== undefined) update.role = patch.role;
+    if (patch.isActive !== undefined) update.is_active = patch.isActive;
+    if (patch.name !== undefined) update.display_name = patch.name;
+    // title / HPCSA / BHF have no clinic_members columns yet; ignored in live mode.
+    if (Object.keys(update).length === 0) {
+      const { data, error } = await this.client
+        .from("clinic_members")
+        .select("*")
+        .eq("clinic_id", clinicId)
+        .eq("id", staffId)
+        .maybeSingle();
+      throwIfError(error);
+      return data ? memberToStaffProfile(data) : null;
+    }
+    const { data, error } = await this.client
+      .from("clinic_members")
+      .update(update)
+      .eq("clinic_id", clinicId)
+      .eq("id", staffId)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error);
+    return data ? memberToStaffProfile(data) : null;
+  }
+
+  async listCheckoutHandoffs(clinicId: string): Promise<CheckoutHandoffCard[]> {
+    return [...handoffStore().values()]
+      .filter((h) => h.clinicId === clinicId)
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === "ready" ? -1 : 1;
+        return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+      });
+  }
+
+  async createCheckoutHandoff(clinicId: string, input: CreateCheckoutHandoffInput): Promise<CheckoutHandoffCard> {
+    if (input.amountZar !== undefined && input.amountZar !== null && (!Number.isFinite(input.amountZar) || input.amountZar < 0)) {
+      throw new RepoError("Handoff amount must be non-negative", "23514");
+    }
+    const card = buildCheckoutHandoffCard(randomUUID(), clinicId, input, new Date().toISOString());
+    handoffStore().set(card.id, card);
+    return card;
+  }
+
+  async completeCheckoutHandoff(
+    clinicId: string,
+    handoffId: string,
+    completedByMemberId: string,
+  ): Promise<CheckoutHandoffCard | null> {
+    const store = handoffStore();
+    const existing = store.get(handoffId);
+    if (!existing || existing.clinicId !== clinicId) return null;
+    if (existing.status === "completed") return existing;
+    const updated: CheckoutHandoffCard = {
+      ...existing,
+      status: "completed",
+      completedByMemberId,
+      completedAt: new Date().toISOString(),
+    };
+    store.set(handoffId, updated);
+    return updated;
   }
 }

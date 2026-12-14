@@ -92,6 +92,9 @@ export type PatientRow = {
   admin_notes: string | null;
   whatsapp_opt_in: boolean;
   whatsapp_opt_in_at: string | null;
+  preferred_pharmacy_name?: string | null;
+  preferred_pharmacy_email?: string | null;
+  preferred_pharmacy_phone?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -208,6 +211,8 @@ export type WalkInQueueRow = {
   priority: WalkInPriority;
   status: WalkInStatus;
   checked_in_at: string;
+  /** Staff member who checked the patient in (optional until migration adds the column). */
+  checked_in_by_member_id?: string | null;
   called_at: string | null;
   completed_at: string | null;
   created_at: string;

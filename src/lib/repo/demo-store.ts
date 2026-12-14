@@ -14,6 +14,12 @@
 
 import { randomUUID } from "node:crypto";
 import { rangesOverlap } from "../booking";
+import {
+  buildCheckoutHandoffCard,
+  type CheckoutHandoffCard,
+  type CreateCheckoutHandoffInput,
+} from "../clinical/checkout-handoff";
+import { DEFAULT_SANDBOX_STAFF, type StaffProfile } from "../staff/profiles";
 import { sanitisePmsPortalUrl } from "../pms/adapter";
 import { sanitizeAuditMetadata } from "../safety";
 import { addDaysSast, parseBusinessHours, sastDateOf, sastToUtc } from "../timezone";
@@ -43,6 +49,7 @@ import {
   type CreateCallbackInput,
   type CreateCashReceiptInput,
   type CreateClinicalNoteInput,
+  type CreateStaffProfileInput,
   type CreateWalkInInput,
   type CreateWhatsAppMessageInput,
   type MokaRepository,
@@ -50,6 +57,7 @@ import {
   RepoError,
   type UpdateCallbackInput,
   type UpdateClinicSettingsInput,
+  type UpdateStaffProfileInput,
   type UpsertCallLogInput,
   type UpsertPatientInput,
 } from "./types";
@@ -110,6 +118,8 @@ export class DemoMemoryRepository implements MokaRepository {
   private callbacks = new Map<string, CallbackRequestRow>();
   private whatsappMessages = new Map<string, WhatsAppMessageRow>();
   private auditEvents: AuditEventRow[] = [];
+  private staffProfiles = new Map<string, StaffProfile>();
+  private checkoutHandoffs = new Map<string, CheckoutHandoffCard>();
 
   constructor() {
     this.seed();
@@ -128,6 +138,8 @@ export class DemoMemoryRepository implements MokaRepository {
     this.callbacks.clear();
     this.whatsappMessages.clear();
     this.auditEvents = [];
+    this.staffProfiles.clear();
+    this.checkoutHandoffs.clear();
     this.seed();
   }
 
@@ -301,6 +313,9 @@ export class DemoMemoryRepository implements MokaRepository {
       admin_notes: "Prefers morning slots; cash / card patient",
       whatsapp_opt_in: true,
       whatsapp_opt_in_at: nowIso,
+      preferred_pharmacy_name: "Clicks Maponya Mall",
+      preferred_pharmacy_email: "pharmacy.maponya@clicks.co.za",
+      preferred_pharmacy_phone: "+27119384010",
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -340,6 +355,9 @@ export class DemoMemoryRepository implements MokaRepository {
       admin_notes: "Confirm network benefit in VeriClaim at check-in",
       whatsapp_opt_in: true,
       whatsapp_opt_in_at: nowIso,
+      preferred_pharmacy_name: "Clicks Sandton City",
+      preferred_pharmacy_email: "pharmacy.sandtoncity@clicks.co.za",
+      preferred_pharmacy_phone: "+27117842100",
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -435,6 +453,299 @@ export class DemoMemoryRepository implements MokaRepository {
 
     this.callbacks.set(dentalCb.id, dentalCb);
     this.callbacks.set(gpMedCb.id, gpMedCb);
+
+    this.seedFrontDeskHistory(now);
+  }
+
+  /**
+   * Additional fictional history for the redesigned dashboard: staff roster,
+   * checkout handoffs, closed (within-SLA) callbacks, receipts, an in-consult
+   * walk-in and call logs. Deliberately adds NO open/past-due callbacks and NO
+   * `waiting` walk-ins so queue counts and SLA escalation stay unchanged.
+   */
+  private seedFrontDeskHistory(now: Date): void {
+    const minutesAgo = (m: number) => new Date(now.getTime() - m * 60_000).toISOString();
+    const C = SANDBOX_CLINIC_IDS;
+
+    for (const profile of DEFAULT_SANDBOX_STAFF) {
+      this.staffProfiles.set(profile.id, { ...profile });
+    }
+
+    const handoffs: CheckoutHandoffCard[] = [
+      {
+        ...buildCheckoutHandoffCard(
+          "22222222-9999-4222-8222-222222222201",
+          C.gp,
+          {
+            patientId: "22222222-eeee-4222-8222-222222222201",
+            patientName: "Lerato Dlamini (Sandbox)",
+            patientPhoneE164: "+27110002001",
+            paymentType: "cash",
+            clinicianMemberId: "staff-gp-molefe",
+            clinicianName: "Dr. K. Molefe",
+            clinicianHpcsa: "MP0784123",
+            clinicianBhf: "PR0419821",
+            highestSchedule: "S4",
+            scriptItemCount: 2,
+            preferredPharmacyName: "Clicks Maponya Mall",
+            preferredPharmacyEmail: "pharmacy.maponya@clicks.co.za",
+            preferredPharmacyPhone: "+27119384010",
+            tariffCode: "0190",
+            icd10Code: "J06.9",
+            sickNoteStatus: "signed_ready",
+            sickNoteDates: "2 days from today",
+            scriptStatus: "ready_wet_sign",
+            scriptSummary: "Panado 500mg x20; Allergex 4mg x20",
+            followUpReminder: "Review in 1 week if not improving",
+            amountZar: 550,
+          },
+          minutesAgo(12),
+        ),
+      },
+      {
+        ...buildCheckoutHandoffCard(
+          "22222222-9999-4222-8222-222222222202",
+          C.gp,
+          {
+            patientId: "22222222-eeee-4222-8222-222222222202",
+            patientName: "Junior Molefe (Sandbox Minor)",
+            patientPhoneE164: "+27110002002",
+            paymentType: "medical_aid",
+            medicalAidScheme: "GEMS",
+            clinicianMemberId: "staff-gp-ndlovu",
+            clinicianName: "Dr. T. Ndlovu",
+            clinicianHpcsa: "MP0812409",
+            clinicianBhf: "PR0419821",
+            highestSchedule: "S6",
+            scriptItemCount: 1,
+            tariffCode: "0191",
+            icd10Code: "F90.0",
+            scriptStatus: "ready_wet_sign",
+            scriptSummary: "Vyvanse 30mg (S6) · 30 caps · 0 repeats (Print for wet-sign)",
+            followUpReminder: "ADHD medication review in 4 weeks",
+            amountZar: null,
+          },
+          minutesAgo(5),
+        ),
+      },
+      {
+        ...buildCheckoutHandoffCard(
+          "11111111-9999-4111-8111-111111111101",
+          C.dental,
+          {
+            patientId: "11111111-eeee-4111-8111-111111111101",
+            patientName: "Thabo Mokoena (Sandbox)",
+            patientPhoneE164: "+27110001001",
+            paymentType: "medical_aid",
+            medicalAidScheme: "Discovery Health",
+            clinicianMemberId: "staff-dental-naidoo",
+            clinicianName: "Dr. P. Naidoo",
+            clinicianHpcsa: "DP0642198",
+            clinicianBhf: "PR0540112",
+            highestSchedule: "S4",
+            preferredPharmacyName: "Clicks Sandton City",
+            preferredPharmacyEmail: "pharmacy.sandtoncity@clicks.co.za",
+            preferredPharmacyPhone: "+27117842100",
+            tariffCode: "8101",
+            icd10Code: "K02.9",
+            followUpReminder: "Book filling in 2 weeks",
+            amountZar: 650,
+          },
+          minutesAgo(8),
+        ),
+      },
+    ];
+    for (const h of handoffs) this.checkoutHandoffs.set(h.id, h);
+
+    const closedCallback = (
+      id: string,
+      clinicId: string,
+      n: number,
+      assignee: string,
+      status: CallbackStatus,
+      createdMinAgo: number,
+      slaMinutes: number,
+      extra: Partial<CallbackRequestRow>,
+    ): CallbackRequestRow => ({
+      id,
+      clinic_id: clinicId,
+      call_log_id: null,
+      patient_id: null,
+      idempotency_key: `seed:${clinicId === C.gp ? "gp" : "dental"}:cb-hist-${n}`,
+      source: "voice_ai",
+      request_type: "new_appointment",
+      caller_name: null,
+      caller_phone_e164: "+27110000000",
+      preferred_window: null,
+      preferred_language: "en",
+      payment_type: "unknown",
+      medical_aid_scheme: null,
+      is_after_hours: false,
+      urgency_flag: "routine",
+      status,
+      assigned_to_member_id: assignee,
+      response_due_at: minutesAgo(createdMinAgo - slaMinutes),
+      escalated_at: null,
+      // Closed well within SLA
+      closed_at: minutesAgo(createdMinAgo - Math.floor(slaMinutes / 2)),
+      created_at: minutesAgo(createdMinAgo),
+      updated_at: minutesAgo(createdMinAgo - Math.floor(slaMinutes / 2)),
+      ...extra,
+    });
+
+    const historicalCallbacks: CallbackRequestRow[] = [
+      closedCallback("22222222-dddd-4222-8222-222222222291", C.gp, 1, "staff-gp-lerato", "confirmed_visit", 300, 45, {
+        caller_name: "Nomsa Zulu (Sandbox)",
+        caller_phone_e164: "+27110002021",
+        payment_type: "cash",
+      }),
+      closedCallback("22222222-dddd-4222-8222-222222222292", C.gp, 2, "staff-gp-thandi", "closed", 240, 45, {
+        caller_name: "Pieter van Wyk (Sandbox)",
+        caller_phone_e164: "+27110002022",
+        source: "whatsapp",
+        request_type: "reschedule",
+        payment_type: "medical_aid",
+        medical_aid_scheme: "Bonitas",
+      }),
+      closedCallback("22222222-dddd-4222-8222-222222222293", C.gp, 3, "staff-gp-lerato", "confirmed_visit", 180, 45, {
+        caller_name: "Ayanda Mahlangu (Sandbox)",
+        caller_phone_e164: "+27110002023",
+        is_after_hours: true,
+        preferred_language: "zu",
+      }),
+      closedCallback("11111111-dddd-4111-8111-111111111191", C.dental, 1, "staff-dental-zanele", "confirmed_visit", 320, 60, {
+        caller_name: "Megan Pillay (Sandbox)",
+        caller_phone_e164: "+27110001021",
+        payment_type: "medical_aid",
+        medical_aid_scheme: "Discovery Health",
+      }),
+      closedCallback("11111111-dddd-4111-8111-111111111192", C.dental, 2, "staff-dental-kagiso", "closed", 260, 60, {
+        caller_name: "Johan Botha (Sandbox)",
+        caller_phone_e164: "+27110001022",
+        request_type: "general_callback",
+      }),
+      closedCallback("11111111-dddd-4111-8111-111111111193", C.dental, 3, "staff-dental-zanele", "confirmed_visit", 200, 60, {
+        caller_name: "Refilwe Moloi (Sandbox)",
+        caller_phone_e164: "+27110001023",
+        source: "whatsapp",
+        is_after_hours: true,
+        payment_type: "cash",
+      }),
+    ];
+    for (const cb of historicalCallbacks) this.callbacks.set(cb.id, cb);
+
+    const receipt = (
+      id: string,
+      clinicId: string,
+      n: number,
+      patientName: string,
+      description: string,
+      amountZar: number,
+      method: CashReceiptRow["payment_method"],
+      issuedBy: string,
+      minAgo: number,
+    ): CashReceiptRow => {
+      const issuedAt = minutesAgo(minAgo);
+      return {
+        id,
+        clinic_id: clinicId,
+        appointment_id: null,
+        walk_in_id: null,
+        patient_name: patientName,
+        patient_phone_e164: null,
+        description,
+        amount_zar: amountZar,
+        payment_method: method,
+        receipt_number: `MOKA-${issuedAt.slice(0, 10).replace(/-/g, "")}-${clinicId === C.gp ? 21 : 11}0${n}`,
+        issued_by_member_id: issuedBy,
+        issued_at: issuedAt,
+      };
+    };
+    const receipts: CashReceiptRow[] = [
+      receipt("22222222-7777-4222-8222-222222222201", C.gp, 1, "Nomsa Zulu (Sandbox)", "GP consultation", 550, "cash", "staff-gp-lerato", 280),
+      receipt("22222222-7777-4222-8222-222222222202", C.gp, 2, "Ayanda Mahlangu (Sandbox)", "GP consultation", 550, "snapscan", "staff-gp-thandi", 160),
+      receipt("22222222-7777-4222-8222-222222222203", C.gp, 3, "Boitumelo Sithole (Sandbox)", "Follow-up visit", 350, "card", "staff-gp-lerato", 90),
+      receipt("11111111-7777-4111-8111-111111111101", C.dental, 1, "Refilwe Moloi (Sandbox)", "Dental check-up & clean", 650, "card", "staff-dental-zanele", 190),
+      receipt("11111111-7777-4111-8111-111111111102", C.dental, 2, "Johan Botha (Sandbox)", "Toothache assessment", 750, "eft", "staff-dental-kagiso", 120),
+    ];
+    for (const r of receipts) this.cashReceipts.set(r.id, r);
+
+    const inConsult: WalkInQueueRow[] = [
+      {
+        id: "22222222-aaaa-4222-8222-222222222212",
+        clinic_id: C.gp,
+        patient_id: null,
+        patient_name: "Mpho Radebe (Sandbox Walk-in)",
+        patient_phone_e164: "+27110002031",
+        payment_type: "cash",
+        medical_aid_scheme: null,
+        priority: "standard",
+        status: "in_consult",
+        checked_in_at: minutesAgo(35),
+        checked_in_by_member_id: "staff-gp-thandi",
+        called_at: minutesAgo(10),
+        completed_at: null,
+        created_at: minutesAgo(35),
+      },
+      {
+        id: "11111111-aaaa-4111-8111-111111111212",
+        clinic_id: C.dental,
+        patient_id: null,
+        patient_name: "Kgomotso Seleka (Sandbox Walk-in)",
+        patient_phone_e164: "+27110001031",
+        payment_type: "medical_aid",
+        medical_aid_scheme: "Bonitas",
+        priority: "standard",
+        status: "in_consult",
+        checked_in_at: minutesAgo(25),
+        checked_in_by_member_id: "staff-dental-zanele",
+        called_at: minutesAgo(6),
+        completed_at: null,
+        created_at: minutesAgo(25),
+      },
+    ];
+    for (const w of inConsult) this.walkIns.set(w.id, w);
+
+    const callLog = (
+      id: string,
+      clinicId: string,
+      n: number,
+      channel: CallLogRow["channel"],
+      outcome: CallLogRow["outcome"],
+      minAgo: number,
+      afterHours: boolean,
+      durationSeconds: number | null,
+      language: string,
+    ): CallLogRow => ({
+      id,
+      clinic_id: clinicId,
+      external_call_id: `seed:${clinicId === C.gp ? "gp" : "dental"}:call-${n}`,
+      channel,
+      caller_phone_e164: `+2711000${clinicId === C.gp ? 2 : 1}${String(40 + n).padStart(3, "0")}`,
+      is_after_hours: afterHours,
+      ai_disclosed: true,
+      recording_enabled: false,
+      detected_language: language,
+      code_switching_detected: language === "mixed",
+      emergency_triggered: false,
+      outcome,
+      duration_seconds: durationSeconds,
+      started_at: minutesAgo(minAgo),
+      ended_at: durationSeconds ? new Date(Date.parse(minutesAgo(minAgo)) + durationSeconds * 1000).toISOString() : null,
+      created_at: minutesAgo(minAgo),
+    });
+    const callLogs: CallLogRow[] = [
+      callLog("22222222-6666-4222-8222-222222222201", C.gp, 1, "voice_ai", "callback_requested", 310, false, 142, "en"),
+      callLog("22222222-6666-4222-8222-222222222202", C.gp, 2, "missed_call_whatsapp", "whatsapp_sent", 250, false, null, "tn"),
+      callLog("22222222-6666-4222-8222-222222222203", C.gp, 3, "voice_ai", "callback_requested", 190, true, 98, "mixed"),
+      callLog("22222222-6666-4222-8222-222222222204", C.gp, 4, "voice_ai", "transferred", 75, false, 61, "zu"),
+      callLog("22222222-6666-4222-8222-222222222205", C.gp, 5, "missed_call_whatsapp", "whatsapp_sent", 30, true, null, "en"),
+      callLog("11111111-6666-4111-8111-111111111101", C.dental, 1, "voice_ai", "callback_requested", 330, false, 120, "en"),
+      callLog("11111111-6666-4111-8111-111111111102", C.dental, 2, "voice_ai", "transferred", 270, false, 45, "af"),
+      callLog("11111111-6666-4111-8111-111111111103", C.dental, 3, "missed_call_whatsapp", "whatsapp_sent", 210, true, null, "en"),
+      callLog("11111111-6666-4111-8111-111111111104", C.dental, 4, "voice_ai", "callback_requested", 140, true, 87, "mixed"),
+    ];
+    for (const l of callLogs) this.callLogs.set(l.id, l);
   }
 
   async getClinicById(clinicId: string): Promise<ClinicRow | null> {
@@ -616,6 +927,9 @@ export class DemoMemoryRepository implements MokaRepository {
 
   async upsertPatient(input: UpsertPatientInput): Promise<PatientWithGuardians> {
     const nowIso = new Date().toISOString();
+    /** undefined keeps the existing value; null / "" clears it. */
+    const pharmacyField = (value: string | null | undefined, current: string | null | undefined) =>
+      value === undefined ? (current ?? null) : value?.trim() || null;
     let existing: PatientRow | undefined;
     for (const p of this.patients.values()) {
       if (p.clinic_id === input.clinicId && p.phone_e164 === input.phoneE164) {
@@ -635,6 +949,9 @@ export class DemoMemoryRepository implements MokaRepository {
           admin_notes: input.adminNotes !== undefined ? input.adminNotes : existing.admin_notes,
           whatsapp_opt_in: input.whatsappOptIn ?? existing.whatsapp_opt_in,
           whatsapp_opt_in_at: input.whatsappOptIn ? (existing.whatsapp_opt_in_at ?? nowIso) : existing.whatsapp_opt_in_at,
+          preferred_pharmacy_name: pharmacyField(input.preferredPharmacyName, existing.preferred_pharmacy_name),
+          preferred_pharmacy_email: pharmacyField(input.preferredPharmacyEmail, existing.preferred_pharmacy_email),
+          preferred_pharmacy_phone: pharmacyField(input.preferredPharmacyPhone, existing.preferred_pharmacy_phone),
           updated_at: nowIso,
         }
       : {
@@ -648,6 +965,9 @@ export class DemoMemoryRepository implements MokaRepository {
           admin_notes: input.adminNotes ?? null,
           whatsapp_opt_in: input.whatsappOptIn ?? false,
           whatsapp_opt_in_at: input.whatsappOptIn ? nowIso : null,
+          preferred_pharmacy_name: pharmacyField(input.preferredPharmacyName, null),
+          preferred_pharmacy_email: pharmacyField(input.preferredPharmacyEmail, null),
+          preferred_pharmacy_phone: pharmacyField(input.preferredPharmacyPhone, null),
           created_at: nowIso,
           updated_at: nowIso,
         };
@@ -702,6 +1022,7 @@ export class DemoMemoryRepository implements MokaRepository {
       priority: input.priority ?? "standard",
       status: "waiting",
       checked_in_at: nowIso,
+      checked_in_by_member_id: input.checkedInByMemberId ?? null,
       called_at: null,
       completed_at: null,
       created_at: nowIso,
@@ -1052,6 +1373,100 @@ export class DemoMemoryRepository implements MokaRepository {
       }
     }
     return escalated;
+  }
+
+  async listStaffProfiles(clinicId: string): Promise<StaffProfile[]> {
+    return [...this.staffProfiles.values()].filter((p) => p.clinicId === clinicId).map((p) => ({ ...p }));
+  }
+
+  async createStaffProfile(clinicId: string, input: CreateStaffProfileInput): Promise<StaffProfile> {
+    if (!this.clinics.has(clinicId)) {
+      throw new RepoError("Clinic not found", "404");
+    }
+    const profile: StaffProfile = {
+      id: `staff-${randomUUID()}`,
+      clinicId,
+      name: input.name,
+      role: input.role,
+      title: input.title?.trim() || defaultTitleForRole(input.role),
+      hpcsaNumber: input.hpcsaNumber ?? null,
+      bhfNumber: input.bhfNumber ?? null,
+      isActive: true,
+    };
+    this.staffProfiles.set(profile.id, profile);
+    return { ...profile };
+  }
+
+  async updateStaffProfile(
+    clinicId: string,
+    staffId: string,
+    patch: UpdateStaffProfileInput,
+  ): Promise<StaffProfile | null> {
+    const existing = this.staffProfiles.get(staffId);
+    if (!existing || existing.clinicId !== clinicId) return null;
+    const updated: StaffProfile = {
+      ...existing,
+      name: patch.name ?? existing.name,
+      role: patch.role ?? existing.role,
+      title: patch.title ?? existing.title,
+      hpcsaNumber: patch.hpcsaNumber !== undefined ? patch.hpcsaNumber : existing.hpcsaNumber,
+      bhfNumber: patch.bhfNumber !== undefined ? patch.bhfNumber : existing.bhfNumber,
+      isActive: patch.isActive ?? existing.isActive,
+    };
+    this.staffProfiles.set(staffId, updated);
+    return { ...updated };
+  }
+
+  async listCheckoutHandoffs(clinicId: string): Promise<CheckoutHandoffCard[]> {
+    return [...this.checkoutHandoffs.values()]
+      .filter((h) => h.clinicId === clinicId)
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === "ready" ? -1 : 1;
+        return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+      });
+  }
+
+  async createCheckoutHandoff(clinicId: string, input: CreateCheckoutHandoffInput): Promise<CheckoutHandoffCard> {
+    if (!this.clinics.has(clinicId)) {
+      throw new RepoError("Clinic not found", "404");
+    }
+    if (input.amountZar !== undefined && input.amountZar !== null && (!Number.isFinite(input.amountZar) || input.amountZar < 0)) {
+      throw new RepoError("Handoff amount must be non-negative", "23514");
+    }
+    const card = buildCheckoutHandoffCard(randomUUID(), clinicId, input, new Date().toISOString());
+    this.checkoutHandoffs.set(card.id, card);
+    return card;
+  }
+
+  async completeCheckoutHandoff(
+    clinicId: string,
+    handoffId: string,
+    completedByMemberId: string,
+  ): Promise<CheckoutHandoffCard | null> {
+    const existing = this.checkoutHandoffs.get(handoffId);
+    if (!existing || existing.clinicId !== clinicId) return null;
+    if (existing.status === "completed") return existing;
+    const updated: CheckoutHandoffCard = {
+      ...existing,
+      status: "completed",
+      completedByMemberId,
+      completedAt: new Date().toISOString(),
+    };
+    this.checkoutHandoffs.set(handoffId, updated);
+    return updated;
+  }
+}
+
+function defaultTitleForRole(role: StaffProfile["role"]): string {
+  switch (role) {
+    case "owner":
+      return "Owner / Clinician";
+    case "clinician":
+      return "Clinician";
+    case "admin":
+      return "Practice Admin";
+    case "reception":
+      return "Reception";
   }
 }
 
