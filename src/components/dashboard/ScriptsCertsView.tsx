@@ -43,6 +43,7 @@ import {
 import {
   buildPharmacyDispatchPayload,
   evaluatePharmacyDispatch,
+  hasDispensaryEmail,
   searchSaPharmacies,
   type PreferredPharmacy,
 } from "@/lib/clinical/sa-pharmacies";
@@ -1171,15 +1172,23 @@ function Composer({
                               type="button"
                               className="chip-btn"
                               aria-pressed={directoryPick?.id === ph.id}
-                              title={`${ph.email} · ${ph.phone}`}
-                              onClick={() =>
+                              title={`${hasDispensaryEmail(ph) ? ph.email : "Email needed"} · ${ph.phone}`}
+                              onClick={() => {
+                                if (!hasDispensaryEmail(ph)) {
+                                  // No published email: prefill Custom so staff type it in.
+                                  setCustomName(ph.name);
+                                  setCustomEmail("");
+                                  setCustomPhone(ph.phone);
+                                  setPharmacySource("custom");
+                                  return;
+                                }
                                 setDirectoryPick({
                                   id: ph.id,
                                   name: ph.name,
                                   email: ph.email,
                                   phone: ph.phone,
-                                })
-                              }
+                                });
+                              }}
                             >
                               {ph.name}
                             </button>

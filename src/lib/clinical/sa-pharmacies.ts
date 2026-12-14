@@ -19,6 +19,7 @@ export interface SaPharmacy {
   name: string;
   chain: PharmacyChain;
   city: string;
+  /** Dispensary email; "" when the chain publishes none, so staff type it in before sending. */
   email: string;
   phone: string;
   isCourier?: boolean;
@@ -124,9 +125,10 @@ export const SA_PHARMACIES: readonly SaPharmacy[] = [
     email: "dispensary.benmore@medirite.co.za",
     phone: "+27117835500",
   },
-  // Rustenburg (North West). Dispensary emails and phones as published on each
-  // store's own dischem.co.za page, checked 14 Dec 2026. Clicks Rustenburg
-  // stores are not listed because Clicks publishes no store email.
+  // Rustenburg (North West), checked 14 Dec 2026. Dis-Chem dispensary emails and
+  // phones are as published on each store's own dischem.co.za page. Clicks
+  // publishes pharmacy phones on clicks.co.za/store pages but no store email,
+  // so the Clicks entries have an empty email for staff to fill in.
   {
     id: "dischem-rustenburg-waterfall-park",
     name: "Dis-Chem Rustenburg Waterfall Park",
@@ -159,7 +161,52 @@ export const SA_PHARMACIES: readonly SaPharmacy[] = [
     email: "presidentboulevarddispensary@dischem.co.za",
     phone: "+27145410150",
   },
+  {
+    id: "clicks-rustenburg",
+    name: "Clicks Rustenburg",
+    chain: "clicks",
+    city: "Rustenburg",
+    email: "",
+    phone: "+27145929239",
+  },
+  {
+    id: "clicks-rustenburg-waterfall-mall",
+    name: "Clicks Waterfall Mall",
+    chain: "clicks",
+    city: "Rustenburg",
+    email: "",
+    phone: "+27145373586",
+  },
+  {
+    id: "clicks-rustenburg-thabo-mbeki-road",
+    name: "Clicks Thabo Mbeki Road",
+    chain: "clicks",
+    city: "Rustenburg",
+    email: "",
+    phone: "+27145235168",
+  },
+  {
+    id: "clicks-rustenburg-boitekong",
+    name: "Clicks Boitekong",
+    chain: "clicks",
+    city: "Rustenburg",
+    email: "",
+    phone: "+27145939249",
+  },
+  {
+    id: "clicks-rustenburg-magaliesview",
+    name: "Clicks Magaliesview",
+    chain: "clicks",
+    city: "Rustenburg",
+    email: "",
+    phone: "+27145940308",
+  },
 ];
+
+/** True when the preset carries a dispensary email that a script can be sent to. */
+export function hasDispensaryEmail(pharmacy: Pick<SaPharmacy, "email">): boolean {
+  return pharmacy.email.trim().length > 0;
+}
 
 /** Presets for Rustenburg, North West. */
 export const RUSTENBURG_PHARMACIES: readonly SaPharmacy[] = SA_PHARMACIES.filter(

@@ -398,6 +398,7 @@ function GlobalModals({ model }: { model: Dashboard }) {
                 {pharmResults.map((ph) => (
                   <option key={ph.id} value={ph.id}>
                     {ph.name} · {ph.city}
+                    {ph.email ? "" : " · email needed"}
                   </option>
                 ))}
               </Select>

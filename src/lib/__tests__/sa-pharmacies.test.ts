@@ -11,6 +11,7 @@ import {
   buildPharmacyDispatchPayload,
   CUSTOM_PHARMACY_OPTION_ID,
   evaluatePharmacyDispatch,
+  hasDispensaryEmail,
   RUSTENBURG_PHARMACIES,
   type PharmacyDispatchInput,
   S5_S6_DISPATCH_BLOCK_NOTICE,
@@ -54,11 +55,21 @@ beforeEach(() => {
 });
 
 describe("Rustenburg pharmacies", () => {
-  it("lists the four Rustenburg Dis-Chem dispensaries with an email and phone each", () => {
-    expect(RUSTENBURG_PHARMACIES).toHaveLength(4);
-    for (const pharmacy of RUSTENBURG_PHARMACIES) {
-      expect(pharmacy.chain).toBe("dischem");
+  it("lists four Dis-Chem dispensaries with emails and five Clicks stores with phone only", () => {
+    expect(RUSTENBURG_PHARMACIES).toHaveLength(9);
+    const dischem = RUSTENBURG_PHARMACIES.filter((p) => p.chain === "dischem");
+    const clicks = RUSTENBURG_PHARMACIES.filter((p) => p.chain === "clicks");
+    expect(dischem).toHaveLength(4);
+    expect(clicks).toHaveLength(5);
+    for (const pharmacy of dischem) {
+      expect(hasDispensaryEmail(pharmacy)).toBe(true);
       expect(pharmacy.email).toMatch(/^[a-z]+dispensary@dischem\.co\.za$/);
+    }
+    for (const pharmacy of clicks) {
+      expect(hasDispensaryEmail(pharmacy)).toBe(false);
+      expect(pharmacy.email).toBe("");
+    }
+    for (const pharmacy of RUSTENBURG_PHARMACIES) {
       expect(pharmacy.phone).toMatch(/^\+2714\d{7}$/);
     }
     expect(new Set(SA_PHARMACIES.map((p) => p.id)).size).toBe(SA_PHARMACIES.length);
