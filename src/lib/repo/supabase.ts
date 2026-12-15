@@ -42,6 +42,7 @@ import type {
   ServiceTypeRow,
   WhatsAppAgentConversationRow,
   UrgencyFlag,
+  RoomRow,
   WalkInQueueRow,
   WalkInStatus,
   WhatsAppMessageRow,
@@ -53,6 +54,7 @@ import {
   type CreateCashReceiptInput,
   type CreateClinicalNoteInput,
   type CreateStaffProfileInput,
+  type CreateRoomInput,
   type CreateWalkInInput,
   type CreateWhatsAppMessageInput,
   type MokaRepository,
@@ -61,7 +63,9 @@ import {
   type SaveAgentConversationInput,
   type UpdateCallbackInput,
   type UpdateClinicSettingsInput,
+  type UpdateRoomInput,
   type UpdateStaffProfileInput,
+  type WalkInRoomAssignment,
   type UpsertCallLogInput,
   type UpdatePatientDetailsInput,
   type UpsertPatientInput,
@@ -265,6 +269,23 @@ export class SupabaseRepository implements MokaRepository {
     return data;
   }
 
+  async rescheduleAppointment(
+    clinicId: string,
+    appointmentId: string,
+    startsAtIso: string,
+    endsAtIso: string,
+  ): Promise<AppointmentRow | null> {
+    const { data, error } = await this.client
+      .from("appointments")
+      .update({ starts_at: startsAtIso, ends_at: endsAtIso, reminder_sent_at: null })
+      .eq("clinic_id", clinicId)
+      .eq("id", appointmentId)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error);
+    return data;
+  }
+
   async markAppointmentReminderSent(
     clinicId: string,
     appointmentId: string,
@@ -448,9 +469,14 @@ export class SupabaseRepository implements MokaRepository {
     clinicId: string,
     walkInId: string,
     status: WalkInStatus,
+    assignment?: WalkInRoomAssignment,
   ): Promise<WalkInQueueRow | null> {
     const nowIso = new Date().toISOString();
     const patch: Partial<WalkInQueueRow> = { status };
+    if (assignment) {
+      patch.room_id = assignment.roomId;
+      patch.clinician_member_id = assignment.clinicianMemberId;
+    }
     if (status === "in_consult") patch.called_at = nowIso;
     if (status === "done" || status === "left") patch.completed_at = nowIso;
 
@@ -459,6 +485,58 @@ export class SupabaseRepository implements MokaRepository {
       .update(patch)
       .eq("clinic_id", clinicId)
       .eq("id", walkInId)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error);
+    return data;
+  }
+
+  async listRooms(clinicId: string): Promise<RoomRow[]> {
+    const { data, error } = await this.client
+      .from("rooms")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .order("created_at", { ascending: true })
+      .order("name", { ascending: true });
+    throwIfError(error);
+    return data ?? [];
+  }
+
+  async createRoom(clinicId: string, input: CreateRoomInput): Promise<RoomRow> {
+    const { data, error } = await this.client
+      .from("rooms")
+      .insert({
+        clinic_id: clinicId,
+        name: input.name.trim(),
+        clinician_member_id: input.clinicianMemberId ?? null,
+      })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async updateRoom(clinicId: string, roomId: string, patch: UpdateRoomInput): Promise<RoomRow | null> {
+    const nowIso = new Date().toISOString();
+    const row: Partial<RoomRow> = {};
+    if (patch.name !== undefined) row.name = patch.name.trim();
+    if (patch.clinicianMemberId !== undefined) row.clinician_member_id = patch.clinicianMemberId;
+    if (patch.status !== undefined) {
+      row.status = patch.status;
+      row.status_changed_at = nowIso;
+    }
+    if (patch.runningLateMinutes !== undefined) {
+      row.running_late_minutes = patch.runningLateMinutes;
+      row.running_late_set_at = patch.runningLateMinutes > 0 ? nowIso : null;
+    }
+    if (patch.currentWalkInId !== undefined) row.current_walk_in_id = patch.currentWalkInId;
+    if (patch.currentAppointmentId !== undefined) row.current_appointment_id = patch.currentAppointmentId;
+
+    const { data, error } = await this.client
+      .from("rooms")
+      .update(row)
+      .eq("clinic_id", clinicId)
+      .eq("id", roomId)
       .select("*")
       .maybeSingle();
     throwIfError(error);

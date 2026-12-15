@@ -33,6 +33,7 @@ export type PatientSexValue = "female" | "male" | "other";
 export type PreferredInvoiceChannel = "whatsapp" | "email" | "both";
 export type WalkInPriority = "standard" | "priority_child_elderly" | "urgent_triage";
 export type WalkInStatus = "waiting" | "in_consult" | "done" | "left";
+export type RoomStatus = "busy" | "ready" | "break" | "off";
 export type ReceiptPaymentMethod = "cash" | "card" | "eft" | "snapscan";
 
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
@@ -166,6 +167,8 @@ export type AppointmentRow = {
   payment_type: PaymentType;
   medical_aid_scheme: string | null;
   reminder_sent_at: string | null;
+  /** Doctor the booking is with (clinic_members.id). Null = not assigned. */
+  clinician_member_id?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -249,8 +252,26 @@ export type WalkInQueueRow = {
   checked_in_at: string;
   /** Staff member who checked the patient in (optional until migration adds the column). */
   checked_in_by_member_id?: string | null;
+  /** Room and doctor the patient was sent in to (migration 0007). */
+  room_id?: string | null;
+  clinician_member_id?: string | null;
   called_at: string | null;
   completed_at: string | null;
+  created_at: string;
+};
+
+/** A consulting room and who is in it. Holds ids only, never patient details. */
+export type RoomRow = {
+  id: string;
+  clinic_id: string;
+  name: string;
+  clinician_member_id: string | null;
+  status: RoomStatus;
+  status_changed_at: string;
+  running_late_minutes: number;
+  running_late_set_at: string | null;
+  current_walk_in_id: string | null;
+  current_appointment_id: string | null;
   created_at: string;
 };
 
@@ -315,6 +336,7 @@ export type Database = {
       >;
       audit_events: TableDef<AuditEventRow, "clinic_id" | "event_type" | "entity_type">;
       walk_in_queue: TableDef<WalkInQueueRow, "clinic_id" | "patient_name" | "patient_phone_e164">;
+      rooms: TableDef<RoomRow, "clinic_id" | "name">;
       clinical_notes: TableDef<
         ClinicalNoteRow,
         "clinic_id" | "patient_id" | "author_name" | "visit_summary"

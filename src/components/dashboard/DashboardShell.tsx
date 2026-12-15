@@ -25,6 +25,9 @@ import ScriptsCertsView from "./ScriptsCertsView";
 import VisitNotesView from "./VisitNotesView";
 import InsightsView from "./InsightsView";
 import SettingsView from "./SettingsView";
+import BroadcastDialog from "./BroadcastDialog";
+import RoomToasts from "./RoomToasts";
+import { SendInPicker } from "./RoomCards";
 import useDashboard, {
   LANGUAGES,
   RECEIPT_METHODS,
@@ -35,7 +38,7 @@ import useDashboard, {
 } from "./useDashboard";
 
 const TAB_META: Record<TabKey, { title: string; cta: string | null }> = {
-  home: { title: "Home", cta: null },
+  home: { title: "Home", cta: "Message patients" },
   inbox: { title: "Inbox", cta: "Run SLA Check" },
   today: { title: "Today", cta: null },
   schedule: { title: "Schedule", cta: "Batch Reminders" },
@@ -77,6 +80,7 @@ export default function DashboardShell() {
     setActiveModal,
     sendReminders,
     runEscalationSweep,
+    openBroadcast,
     pmsEnabled,
     pmsLabel,
     portalUrl,
@@ -103,6 +107,9 @@ export default function DashboardShell() {
   function runPrimaryAction() {
     setError(null);
     switch (activeTab) {
+      case "home":
+        openBroadcast();
+        break;
       case "inbox":
         void runEscalationSweep();
         break;
@@ -200,6 +207,8 @@ export default function DashboardShell() {
           {loading ? <BrailleSpinner /> : clinic && <View model={model} />}
         </div>
         {banner && <Toast>{banner}</Toast>}
+        <RoomToasts model={model} />
+        <SendInPicker model={model} />
       </div>
       <GlobalModals model={model} />
     </main>
@@ -281,6 +290,10 @@ function GlobalModals({ model }: { model: Dashboard }) {
     setPPharmName(ph?.name ?? "");
     setPPharmEmail(ph?.email ?? "");
     setPPharmPhone(ph?.phone ?? "");
+  }
+
+  if (activeModal === "broadcast") {
+    return <BroadcastDialog model={model} />;
   }
 
   if (activeModal === "walkin") {

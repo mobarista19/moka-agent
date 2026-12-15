@@ -3,6 +3,7 @@
 import { Button, Input, StatusBadge, Textarea } from "@/components/ui";
 import { IconPrescription, IconSearch, IconShield } from "@/components/icons";
 import { canViewClinicianNav } from "@/lib/staff/profiles";
+import RoomControl from "./RoomControl";
 import {
   formatLocalSast,
   formatPaymentLabel,
@@ -46,6 +47,8 @@ export default function VisitNotesView({ model }: { model: Dashboard }) {
   );
 
   return (
+    <>
+    <RoomControl model={model} />
     <div className="patients">
       <section>
         <h2>Patients</h2>
@@ -199,5 +202,6 @@ export default function VisitNotesView({ model }: { model: Dashboard }) {
         )}
       </section>
     </div>
+    </>
   );
 }
