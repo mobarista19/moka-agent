@@ -349,6 +349,21 @@ export default function SettingsView({ model }: { model: Dashboard }) {
         </SettingsSection>
       </form>
 
+      {clinic && (
+        <SettingsSection title="Walk-in self check-in" icon={<IconUsers size={14} />} tone="green">
+          <SettingsGroup>
+            <SettingsRow
+              label="Walk-in QR poster"
+              hint="Print this for the front desk. Patients scan it and check themselves in."
+            >
+              <a className="btn-outline size-default focus-ring" href={`/checkin/${clinic.slug}/poster`} target="_blank" rel="noreferrer">
+                Open poster
+              </a>
+            </SettingsRow>
+          </SettingsGroup>
+        </SettingsSection>
+      )}
+
       <SettingsSection
         title="Team & staff profiles"
         icon={<IconUsers size={14} />}

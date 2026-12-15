@@ -32,6 +32,8 @@ export type PatientIdType = "sa_id" | "passport";
 export type PatientSexValue = "female" | "male" | "other";
 export type PreferredInvoiceChannel = "whatsapp" | "email" | "both";
 export type WalkInPriority = "standard" | "priority_child_elderly" | "urgent_triage";
+export type WalkInSource = "desk" | "self_checkin";
+export type ConsentDocumentKey = "treatment_consent" | "privacy_popia" | "account_responsibility" | "reminders_optin";
 export type WalkInStatus = "waiting" | "in_consult" | "done" | "left";
 export type RoomStatus = "busy" | "ready" | "break" | "off";
 export type ReceiptPaymentMethod = "cash" | "card" | "eft" | "snapscan";
@@ -116,6 +118,13 @@ export type PatientRow = {
   emergency_contact_phone_e164?: string | null;
   emergency_contact_relationship?: string | null;
   preferred_invoice_channel?: PreferredInvoiceChannel;
+  // Self check-in details (migration 0008).
+  preferred_name?: string | null;
+  medical_aid_plan?: string | null;
+  medical_aid_member_number?: string | null;
+  medical_aid_dependant_code?: string | null;
+  medical_aid_main_member_name?: string | null;
+  medical_aid_main_member_id_number?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -129,6 +138,9 @@ export type GuardianRow = {
   relationship: string | null;
   authority_verified_by_staff: boolean;
   verified_at: string | null;
+  /** Migration 0008. Optional so older rows/fixtures stay valid. */
+  id_number?: string | null;
+  signs_today?: boolean;
   created_at: string;
 };
 
@@ -255,6 +267,10 @@ export type WalkInQueueRow = {
   /** Room and doctor the patient was sent in to (migration 0007). */
   room_id?: string | null;
   clinician_member_id?: string | null;
+  /** Migration 0008: how the patient got on the queue. */
+  source?: WalkInSource;
+  /** Migration 0008: when reception confirmed the patient's ID. Null = not yet checked. */
+  id_checked_at?: string | null;
   called_at: string | null;
   completed_at: string | null;
   created_at: string;
@@ -288,6 +304,30 @@ export type CashReceiptRow = {
   receipt_number: string;
   issued_by_member_id: string | null;
   issued_at: string;
+};
+
+export type PatientConsentRow = {
+  id: string;
+  clinic_id: string;
+  patient_id: string;
+  document_key: ConsentDocumentKey;
+  document_version: string;
+  signed_at: string;
+  signer_name: string;
+  signer_relationship: string;
+  /** SVG path data of the drawn signature. */
+  signature_data: string | null;
+  source: "self_checkin" | "desk";
+  created_at: string;
+};
+
+/** Clinician-only. Reception roles can never read these rows (RLS). */
+export type PatientIntakeHealthRow = {
+  id: string;
+  clinic_id: string;
+  patient_id: string;
+  answers: Json;
+  created_at: string;
 };
 
 export type ClinicalNoteRow = {
@@ -341,6 +381,11 @@ export type Database = {
         ClinicalNoteRow,
         "clinic_id" | "patient_id" | "author_name" | "visit_summary"
       >;
+      patient_consents: TableDef<
+        PatientConsentRow,
+        "clinic_id" | "patient_id" | "document_key" | "document_version" | "signer_name"
+      >;
+      patient_intake_health: TableDef<PatientIntakeHealthRow, "clinic_id" | "patient_id">;
       cash_receipts: TableDef<
         CashReceiptRow,
         "clinic_id" | "patient_name" | "description" | "amount_zar" | "receipt_number"

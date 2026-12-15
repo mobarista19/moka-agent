@@ -91,6 +91,7 @@ export default function HomeView({ model }: { model: Dashboard }) {
     issueReceipt,
     updateCallback,
     updateWalkIn,
+    confirmWalkInId,
     updateAppointment,
     sendWhatsAppFollowup,
     openPatientInTab,
@@ -264,11 +265,20 @@ export default function HomeView({ model }: { model: Dashboard }) {
       </div>
       <div className="lane-chips">
         <StatusBadge>Walk-in</StatusBadge>
+        {w.source === "self_checkin" && <StatusBadge tone="success">Self check-in</StatusBadge>}
+        {lane === "arrived" && w.source === "self_checkin" && !w.id_checked_at && (
+          <StatusBadge tone="warning">ID not yet checked</StatusBadge>
+        )}
         <StatusBadge>{formatPaymentLabel(w.payment_type, w.medical_aid_scheme)}</StatusBadge>
         {w.priority === "urgent_triage" && <StatusBadge tone="danger">Urgent</StatusBadge>}
         {w.priority === "priority_child_elderly" && <StatusBadge tone="warning">Priority</StatusBadge>}
       </div>
       <div className="actions">
+        {lane === "arrived" && w.source === "self_checkin" && !w.id_checked_at && (
+          <Button variant="outline" onClick={() => void confirmWalkInId(w.id)}>
+            Confirm ID
+          </Button>
+        )}
         {lane === "arrived" ? (
           <Button variant="outline" onClick={() => void updateWalkIn(w.id, "in_consult")}>
             Start consult

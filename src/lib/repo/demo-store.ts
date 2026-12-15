@@ -39,8 +39,11 @@ import type {
   ClinicalNoteRow,
   ClinicRow,
   DeliveryStatus,
+  ConsentDocumentKey,
   GuardianRow,
   Json,
+  PatientConsentRow,
+  PatientIntakeHealthRow,
   PatientRow,
   ServiceTypeRow,
   UrgencyFlag,
@@ -51,11 +54,14 @@ import type {
   WhatsAppMessageRow,
 } from "../supabase/types";
 import {
+  type AddGuardianInput,
   type AuditEventInput,
   type CreateAppointmentInput,
   type CreateCallbackInput,
   type CreateCashReceiptInput,
   type CreateClinicalNoteInput,
+  type CreateIntakeHealthInput,
+  type CreatePatientConsentInput,
   type CreateStaffProfileInput,
   type CreateRoomInput,
   type CreateWalkInInput,
@@ -127,6 +133,8 @@ export class DemoMemoryRepository implements MokaRepository {
   private rooms = new Map<string, RoomRow>();
   private cashReceipts = new Map<string, CashReceiptRow>();
   private clinicalNotes = new Map<string, ClinicalNoteRow>();
+  private patientConsents = new Map<string, PatientConsentRow>();
+  private intakeHealth = new Map<string, PatientIntakeHealthRow>();
   private callLogs = new Map<string, CallLogRow>();
   private callbacks = new Map<string, ReceptionTicket>();
   private whatsappMessages = new Map<string, WhatsAppMessageRow>();
@@ -149,6 +157,8 @@ export class DemoMemoryRepository implements MokaRepository {
     this.rooms.clear();
     this.cashReceipts.clear();
     this.clinicalNotes.clear();
+    this.patientConsents.clear();
+    this.intakeHealth.clear();
     this.callLogs.clear();
     this.callbacks.clear();
     this.whatsappMessages.clear();
@@ -1190,6 +1200,110 @@ export class DemoMemoryRepository implements MokaRepository {
     };
   }
 
+  async findPatientByIdNumber(clinicId: string, idNumber: string): Promise<PatientRow | null> {
+    for (const p of this.patients.values()) {
+      if (p.clinic_id === clinicId && p.id_number && p.id_number === idNumber) return p;
+    }
+    return null;
+  }
+
+  async findPatientByPhone(clinicId: string, phoneE164: string): Promise<PatientRow | null> {
+    for (const p of this.patients.values()) {
+      if (p.clinic_id === clinicId && p.phone_e164 === phoneE164) return p;
+    }
+    return null;
+  }
+
+  async addGuardian(input: AddGuardianInput): Promise<GuardianRow> {
+    const existing = [...this.guardians.values()].find(
+      (g) =>
+        g.clinic_id === input.clinicId &&
+        g.patient_id === input.patientId &&
+        g.phone_e164 === input.phoneE164 &&
+        g.guardian_name.toLowerCase() === input.guardianName.toLowerCase(),
+    );
+    if (existing) {
+      const updated: GuardianRow = {
+        ...existing,
+        id_number: input.idNumber ?? existing.id_number ?? null,
+        signs_today: input.signsToday ?? existing.signs_today ?? false,
+      };
+      this.guardians.set(updated.id, updated);
+      return updated;
+    }
+    const row: GuardianRow = {
+      id: randomUUID(),
+      clinic_id: input.clinicId,
+      patient_id: input.patientId,
+      guardian_name: input.guardianName,
+      phone_e164: input.phoneE164,
+      relationship: input.relationship,
+      authority_verified_by_staff: false,
+      verified_at: null,
+      id_number: input.idNumber ?? null,
+      signs_today: input.signsToday ?? false,
+      created_at: new Date().toISOString(),
+    };
+    this.guardians.set(row.id, row);
+    return row;
+  }
+
+  async createPatientConsent(input: CreatePatientConsentInput): Promise<PatientConsentRow> {
+    const nowIso = new Date().toISOString();
+    const row: PatientConsentRow = {
+      id: randomUUID(),
+      clinic_id: input.clinicId,
+      patient_id: input.patientId,
+      document_key: input.documentKey,
+      document_version: input.documentVersion,
+      signed_at: nowIso,
+      signer_name: input.signerName,
+      signer_relationship: input.signerRelationship,
+      signature_data: input.signatureData,
+      source: input.source,
+      created_at: nowIso,
+    };
+    this.patientConsents.set(row.id, row);
+    return row;
+  }
+
+  async getLatestConsent(
+    clinicId: string,
+    patientId: string,
+    documentKey: ConsentDocumentKey,
+  ): Promise<PatientConsentRow | null> {
+    const rows = [...this.patientConsents.values()]
+      .filter((c) => c.clinic_id === clinicId && c.patient_id === patientId && c.document_key === documentKey)
+      .sort((a, b) => Date.parse(b.signed_at) - Date.parse(a.signed_at));
+    return rows[0] ?? null;
+  }
+
+  async createIntakeHealth(input: CreateIntakeHealthInput): Promise<PatientIntakeHealthRow> {
+    const row: PatientIntakeHealthRow = {
+      id: randomUUID(),
+      clinic_id: input.clinicId,
+      patient_id: input.patientId,
+      answers: input.answers,
+      created_at: new Date().toISOString(),
+    };
+    this.intakeHealth.set(row.id, row);
+    return row;
+  }
+
+  async listIntakeHealth(clinicId: string, patientId: string): Promise<PatientIntakeHealthRow[]> {
+    return [...this.intakeHealth.values()]
+      .filter((h) => h.clinic_id === clinicId && h.patient_id === patientId)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  }
+
+  async confirmWalkInId(clinicId: string, walkInId: string): Promise<WalkInQueueRow | null> {
+    const existing = this.walkIns.get(walkInId);
+    if (!existing || existing.clinic_id !== clinicId) return null;
+    const updated: WalkInQueueRow = { ...existing, id_checked_at: existing.id_checked_at ?? new Date().toISOString() };
+    this.walkIns.set(walkInId, updated);
+    return updated;
+  }
+
   async listWalkIns(clinicId: string): Promise<WalkInQueueRow[]> {
     const priorityRank = { urgent_triage: 0, priority_child_elderly: 1, standard: 2 } as const;
     return [...this.walkIns.values()]
@@ -1206,8 +1320,8 @@ export class DemoMemoryRepository implements MokaRepository {
   async createWalkIn(input: CreateWalkInInput): Promise<WalkInQueueRow> {
     const nowIso = new Date().toISOString();
     // An email given at check-in is saved on the patient (created by phone if new).
-    let patientId: string | null = null;
-    const email = input.patientEmail?.trim();
+    let patientId: string | null = input.patientId ?? null;
+    const email = input.patientId ? undefined : input.patientEmail?.trim();
     if (email) {
       const existing = [...this.patients.values()].find(
         (p) => p.clinic_id === input.clinicId && p.phone_e164 === input.patientPhoneE164,
@@ -1239,6 +1353,8 @@ export class DemoMemoryRepository implements MokaRepository {
       status: "waiting",
       checked_in_at: nowIso,
       checked_in_by_member_id: input.checkedInByMemberId ?? null,
+      source: input.source ?? "desk",
+      id_checked_at: null,
       called_at: null,
       completed_at: null,
       created_at: nowIso,

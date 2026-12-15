@@ -1356,6 +1356,16 @@ export default function useDashboard() {
     return true;
   }
 
+  async function confirmWalkInId(id: string) {
+    const r = await call(`/api/walk-ins/${id}`, "PATCH", { confirmId: true });
+    if (r.ok) {
+      flash("ID confirmed.");
+      void refresh();
+    } else {
+      fail(r.json.error ?? "Could not confirm the ID.");
+    }
+  }
+
   // ---- Patients & notes --------------------------------------------------
 
   async function searchPatients(e: React.FormEvent) {
@@ -1734,6 +1744,7 @@ export default function useDashboard() {
     submitReceiptForm,
     submitWalkIn,
     updateWalkIn,
+    confirmWalkInId,
     searchPatients,
     submitPatient,
     selectPatient,

@@ -35,6 +35,11 @@ import type {
   CashReceiptRow,
   ClinicalNoteRow,
   ClinicMemberRow,
+  ConsentDocumentKey,
+  GuardianRow,
+  PatientConsentRow,
+  PatientIntakeHealthRow,
+  PatientRow,
   ClinicRow,
   DeliveryStatus,
   Json,
@@ -48,11 +53,14 @@ import type {
   WhatsAppMessageRow,
 } from "../supabase/types";
 import {
+  type AddGuardianInput,
   type AuditEventInput,
   type CreateAppointmentInput,
   type CreateCallbackInput,
   type CreateCashReceiptInput,
   type CreateClinicalNoteInput,
+  type CreateIntakeHealthInput,
+  type CreatePatientConsentInput,
   type CreateStaffProfileInput,
   type CreateRoomInput,
   type CreateWalkInInput,
@@ -402,6 +410,139 @@ export class SupabaseRepository implements MokaRepository {
     return { ...patient, guardians: guardians ?? [] };
   }
 
+  async findPatientByIdNumber(clinicId: string, idNumber: string): Promise<PatientRow | null> {
+    const { data, error } = await this.client
+      .from("patients")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("id_number", idNumber)
+      .limit(1)
+      .maybeSingle();
+    throwIfError(error);
+    return data;
+  }
+
+  async findPatientByPhone(clinicId: string, phoneE164: string): Promise<PatientRow | null> {
+    const { data, error } = await this.client
+      .from("patients")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("phone_e164", phoneE164)
+      .maybeSingle();
+    throwIfError(error);
+    return data;
+  }
+
+  async addGuardian(input: AddGuardianInput): Promise<GuardianRow> {
+    const { data: existing, error: findErr } = await this.client
+      .from("guardians")
+      .select("*")
+      .eq("clinic_id", input.clinicId)
+      .eq("patient_id", input.patientId)
+      .eq("phone_e164", input.phoneE164)
+      .ilike("guardian_name", input.guardianName.replace(/[%_\\]/g, "\\$&"));
+    throwIfError(findErr);
+    const match = (existing ?? [])[0];
+    if (match) {
+      const { data, error } = await this.client
+        .from("guardians")
+        .update({
+          id_number: input.idNumber ?? match.id_number ?? null,
+          signs_today: input.signsToday ?? match.signs_today ?? false,
+        })
+        .eq("id", match.id)
+        .select("*")
+        .single();
+      throwIfError(error);
+      return data!;
+    }
+    const { data, error } = await this.client
+      .from("guardians")
+      .insert({
+        clinic_id: input.clinicId,
+        patient_id: input.patientId,
+        guardian_name: input.guardianName,
+        phone_e164: input.phoneE164,
+        relationship: input.relationship,
+        id_number: input.idNumber ?? null,
+        signs_today: input.signsToday ?? false,
+      })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async createPatientConsent(input: CreatePatientConsentInput): Promise<PatientConsentRow> {
+    const { data, error } = await this.client
+      .from("patient_consents")
+      .insert({
+        clinic_id: input.clinicId,
+        patient_id: input.patientId,
+        document_key: input.documentKey,
+        document_version: input.documentVersion,
+        signer_name: input.signerName,
+        signer_relationship: input.signerRelationship,
+        signature_data: input.signatureData,
+        source: input.source,
+      })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async getLatestConsent(
+    clinicId: string,
+    patientId: string,
+    documentKey: ConsentDocumentKey,
+  ): Promise<PatientConsentRow | null> {
+    const { data, error } = await this.client
+      .from("patient_consents")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("patient_id", patientId)
+      .eq("document_key", documentKey)
+      .order("signed_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    throwIfError(error);
+    return data;
+  }
+
+  async createIntakeHealth(input: CreateIntakeHealthInput): Promise<PatientIntakeHealthRow> {
+    const { data, error } = await this.client
+      .from("patient_intake_health")
+      .insert({ clinic_id: input.clinicId, patient_id: input.patientId, answers: input.answers })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async listIntakeHealth(clinicId: string, patientId: string): Promise<PatientIntakeHealthRow[]> {
+    const { data, error } = await this.client
+      .from("patient_intake_health")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("patient_id", patientId)
+      .order("created_at", { ascending: false });
+    throwIfError(error);
+    return data ?? [];
+  }
+
+  async confirmWalkInId(clinicId: string, walkInId: string): Promise<WalkInQueueRow | null> {
+    const { data, error } = await this.client
+      .from("walk_in_queue")
+      .update({ id_checked_at: new Date().toISOString() })
+      .eq("clinic_id", clinicId)
+      .eq("id", walkInId)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error);
+    return data;
+  }
+
   async listWalkIns(clinicId: string): Promise<WalkInQueueRow[]> {
     const { data, error } = await this.client
       .from("walk_in_queue")
@@ -414,8 +555,8 @@ export class SupabaseRepository implements MokaRepository {
 
   async createWalkIn(input: CreateWalkInInput): Promise<WalkInQueueRow> {
     // An email given at check-in is saved on the patient (created by phone if new).
-    let patientId: string | null = null;
-    const email = input.patientEmail?.trim();
+    let patientId: string | null = input.patientId ?? null;
+    const email = input.patientId ? undefined : input.patientEmail?.trim();
     if (email) {
       const { data: existing, error: findErr } = await this.client
         .from("patients")
@@ -458,6 +599,7 @@ export class SupabaseRepository implements MokaRepository {
         status: "waiting",
         // Only sent when provided so databases without the column keep working.
         ...(input.checkedInByMemberId ? { checked_in_by_member_id: input.checkedInByMemberId } : {}),
+        ...(input.source && input.source !== "desk" ? { source: input.source } : {}),
       })
       .select("*")
       .single();

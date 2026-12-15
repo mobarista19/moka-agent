@@ -177,6 +177,13 @@ export default function PublicBookingPage() {
           <strong>Netcare 911 (082 911)</strong> immediately.
         </div>
 
+        <Link href={`/checkin/${encodeURIComponent(slug)}`} className="ci-banner">
+          <span>
+            <strong>Already here?</strong> Check in now →
+          </span>
+          <small>Walk-ins and booked patients can check themselves in on their phone.</small>
+        </Link>
+
         <div id="booking-feedback" />
         {loading && <BrailleSpinner />}
         {error && (
