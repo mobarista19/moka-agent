@@ -521,7 +521,8 @@ export default function SettingsView({ model }: { model: Dashboard }) {
               whatsappMessages.map((m) => (
                 <li key={m.id}>
                   <strong>{m.direction}</strong> ·{" "}
-                  {m.template_name ?? m.message_category} · {m.delivery_status}{" "}
+                  {m.template_name ?? m.message_category} ·{" "}
+                  {model.mode === "demo" && m.direction === "outbound" ? "Simulated · unsent" : m.delivery_status}{" "}
                   {m.detected_language ? `(${m.detected_language})` : ""}
                 </li>
               ))

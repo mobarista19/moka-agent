@@ -33,6 +33,8 @@ export async function POST(request: NextRequest) {
     const nowIso = now.toISOString();
     const upcoming = await repo.listAppointments(staff.clinicId, nowIso);
     const targets = upcoming.filter((a) => {
+      // Voice callers have not authorised persistent WhatsApp reminders.
+      if (a.source === "voice_ai") return false;
       if (a.status !== "confirmed") return false;
       if (a.reminder_sent_at !== null) return false;
       if (body.appointmentId && a.id !== body.appointmentId) return false;
@@ -65,7 +67,7 @@ export async function POST(request: NextRequest) {
       await repo.recordAuditEvent({
         clinicId: clinic.id,
         actorUserId: staff.userId,
-        eventType: "appointment.reminder_sent",
+        eventType: sent.dryRun ? "appointment.reminder_simulated" : "appointment.reminder_sent",
         entityType: "appointment",
         entityId: appt.id,
         metadata: { template_name: "appointment_reminder_neutral", dry_run: sent.dryRun },

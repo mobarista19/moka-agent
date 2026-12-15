@@ -245,12 +245,11 @@ export default function HomeView({ model }: { model: Dashboard }) {
                     Contacted
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => void sendWhatsAppFollowup(topCallback.id)}
-                >
-                  Neutral WhatsApp
-                </button>
+                {topCallback.source !== "voice_ai" && topCallback.urgency_flag !== "medication_staff_only" && (
+                  <button type="button" onClick={() => void sendWhatsAppFollowup(topCallback.id)}>
+                    Neutral WhatsApp
+                  </button>
+                )}
               </div>
             </div>
           )}

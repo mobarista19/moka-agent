@@ -22,6 +22,7 @@ import {
   type CreateCheckoutHandoffInput,
 } from "../clinical/checkout-handoff";
 import { DEFAULT_SANDBOX_STAFF, type StaffProfile } from "../staff/profiles";
+import { backupFor, type ReceptionTicket } from "../voice/dashboard";
 import { sanitisePmsPortalUrl } from "../pms/adapter";
 import { sanitizeAuditMetadata } from "../safety";
 import { addDaysSast, parseBusinessHours, sastDateOf, sastToUtc } from "../timezone";
@@ -119,7 +120,7 @@ export class DemoMemoryRepository implements MokaRepository {
   private cashReceipts = new Map<string, CashReceiptRow>();
   private clinicalNotes = new Map<string, ClinicalNoteRow>();
   private callLogs = new Map<string, CallLogRow>();
-  private callbacks = new Map<string, CallbackRequestRow>();
+  private callbacks = new Map<string, ReceptionTicket>();
   private whatsappMessages = new Map<string, WhatsAppMessageRow>();
   private agentConversations = new Map<string, WhatsAppAgentConversationRow>();
   private auditEvents: AuditEventRow[] = [];
@@ -842,18 +843,22 @@ export class DemoMemoryRepository implements MokaRepository {
 
     // Idempotent retry check
     for (const existing of this.appointments.values()) {
-      if (existing.idempotency_key === input.idempotencyKey) {
+      if (existing.clinic_id === input.clinicId && existing.idempotency_key === input.idempotencyKey) {
         return { appointment: existing, created: false };
       }
     }
 
+    // Check buffers in the same synchronous section as the insert. Another
+    // channel may have taken an adjoining visit since the last voice turn.
+    const throughBuffer = (date: Date, serviceId: string | null) =>
+      new Date(date.getTime() + (this.serviceTypes.get(serviceId ?? "")?.buffer_minutes ?? 0) * 60_000);
     // Mirror Postgres EXCLUDE USING gist (clinic_id WITH =, tstzrange(starts_at, ends_at, '[)') WITH &&) WHERE status = 'confirmed'
     for (const existing of this.appointments.values()) {
       if (existing.clinic_id !== input.clinicId || existing.status !== "confirmed") continue;
       if (
         rangesOverlap(
-          { startsAt: start, endsAt: end },
-          { startsAt: new Date(existing.starts_at), endsAt: new Date(existing.ends_at) },
+          { startsAt: start, endsAt: throughBuffer(end, input.serviceTypeId) },
+          { startsAt: new Date(existing.starts_at), endsAt: throughBuffer(new Date(existing.ends_at), existing.service_type_id) },
         )
       ) {
         throw new RepoError("Appointment slot overlaps an existing confirmed booking", "23P01");
@@ -1198,7 +1203,7 @@ export class DemoMemoryRepository implements MokaRepository {
     input: CreateCallbackInput,
   ): Promise<{ callback: CallbackRequestRow; created: boolean }> {
     for (const existing of this.callbacks.values()) {
-      if (existing.idempotency_key === input.idempotencyKey) {
+      if (existing.clinic_id === input.clinicId && existing.idempotency_key === input.idempotencyKey) {
         return { callback: existing, created: false };
       }
     }
@@ -1244,9 +1249,11 @@ export class DemoMemoryRepository implements MokaRepository {
     const nowIso = new Date().toISOString();
     const nextStatus = patch.status ?? existing.status;
     const isClosing = nextStatus === "closed" || nextStatus === "confirmed_visit";
-    const updated: CallbackRequestRow = {
+    const updated: ReceptionTicket = {
       ...existing,
       status: nextStatus,
+      first_contact_at: existing.first_contact_at ??
+        (nextStatus === "contacted" || nextStatus === "confirmed_visit" ? nowIso : undefined),
       assigned_to_member_id:
         patch.assignedToMemberId !== undefined ? patch.assignedToMemberId : existing.assigned_to_member_id,
       urgency_flag: patch.urgencyFlag ?? existing.urgency_flag,
@@ -1400,17 +1407,25 @@ export class DemoMemoryRepository implements MokaRepository {
     return this.auditEvents.filter((e) => e.clinic_id === clinicId).slice(0, limit);
   }
 
-  async escalateOverdueCallbacks(nowIso: string): Promise<CallbackRequestRow[]> {
+  async escalateOverdueCallbacks(
+    nowIso: string,
+    scope?: { clinicId: string; simulateTicketId?: string },
+  ): Promise<ReceptionTicket[]> {
     const nowMs = Date.parse(nowIso);
-    const escalated: CallbackRequestRow[] = [];
+    const escalated: ReceptionTicket[] = [];
     for (const [id, cb] of this.callbacks.entries()) {
+      if (scope && scope.clinicId !== cb.clinic_id) continue;
+      if (scope?.simulateTicketId && (id !== scope.simulateTicketId || cb.status !== "claimed")) continue;
       const open = cb.status === "new" || cb.status === "claimed";
       if (!open || cb.escalated_at !== null || !cb.response_due_at) continue;
-      if (Date.parse(cb.response_due_at) <= nowMs) {
-        const updated: CallbackRequestRow = {
+      const overdue = Date.parse(cb.response_due_at) <= nowMs;
+      if (overdue || scope?.simulateTicketId) {
+        const updated: ReceptionTicket = {
           ...cb,
           status: "escalated",
           escalated_at: nowIso,
+          backup_member_id: backupFor(cb, this.staffProfiles.values())?.id ?? null,
+          simulated_overdue: !overdue,
           updated_at: nowIso,
         };
         this.callbacks.set(id, updated);
@@ -1420,7 +1435,10 @@ export class DemoMemoryRepository implements MokaRepository {
           eventType: "callback.sla_escalated",
           entityType: "callback_request",
           entityId: cb.id,
-          metadata: { urgency_flag: cb.urgency_flag, is_after_hours: cb.is_after_hours },
+          metadata: {
+            urgency_flag: cb.urgency_flag, is_after_hours: cb.is_after_hours,
+            backup_member_id: updated.backup_member_id, simulated: !overdue,
+          },
         });
       }
     }

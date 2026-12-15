@@ -83,6 +83,9 @@ export default function DashboardShell() {
   } = model;
   const [open, setOpen] = useState(false);
   const demo = mode === "demo";
+  const backupAlert = model.callbacks.some((ticket) =>
+    ticket.status === "escalated" && ticket.backup_member_id === model.activeStaffId,
+  );
 
   // Fall back to Home if the active tab is not visible for this role.
   const activeTab: TabKey = getVisibleNavTabs(role).includes(tab)
@@ -185,6 +188,14 @@ export default function DashboardShell() {
           </Button>
         </TopBar>
         <div key={activeTab} className="content">
+          {backupAlert && (
+            <div role="alert" className="notice danger">
+              Reception needs your help with an overdue callback.
+              {activeTab !== "inbox" && (
+                <button type="button" onClick={() => navigate("inbox")}>Open Inbox</button>
+              )}
+            </div>
+          )}
           {error && !activeModal && (
             <div role="alert" className="notice danger">
               {error}
