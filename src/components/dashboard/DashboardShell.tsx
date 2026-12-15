@@ -34,16 +34,16 @@ import useDashboard, {
   type ReceiptPaymentMethod,
 } from "./useDashboard";
 
-const TAB_META: Record<TabKey, { title: string; cta: string }> = {
-  home: { title: "Home", cta: "+ Walk-in" },
+const TAB_META: Record<TabKey, { title: string; cta: string | null }> = {
+  home: { title: "Home", cta: null },
   inbox: { title: "Inbox", cta: "Run SLA Check" },
-  today: { title: "Today", cta: "+ Walk-in" },
+  today: { title: "Today", cta: null },
   schedule: { title: "Schedule", cta: "Batch Reminders" },
   patients: { title: "Patients", cta: "+ Add Patient" },
-  codes: { title: "ICD-10 Codes", cta: "+ Walk-in" },
+  codes: { title: "ICD-10 Codes", cta: null },
   scripts: { title: "Scripts & Certs", cta: "Print Document" },
   notes: { title: "Visit Notes", cta: "Scripts & Certs" },
-  insights: { title: "Insights", cta: "+ Walk-in" },
+  insights: { title: "Insights", cta: null },
   settings: { title: "Settings", cta: "Save Settings" },
 };
 
@@ -103,12 +103,6 @@ export default function DashboardShell() {
   function runPrimaryAction() {
     setError(null);
     switch (activeTab) {
-      case "home":
-      case "today":
-      case "codes":
-      case "insights":
-        setActiveModal("walkin");
-        break;
       case "inbox":
         void runEscalationSweep();
         break;
@@ -177,15 +171,17 @@ export default function DashboardShell() {
               Open {pmsLabel} <IconExternalLink size={12} />
             </a>
           )}
-          <Button
-            disabled={loading || !!busyKey || !clinic}
-            type={activeTab === "settings" ? "submit" : "button"}
-            form={activeTab === "settings" ? "settings" : undefined}
-            onClick={runPrimaryAction}
-          >
-            {busyKey && <BrailleSpinner />}
-            {activeMeta.cta}
-          </Button>
+          {activeMeta.cta && (
+            <Button
+              disabled={loading || !!busyKey || !clinic}
+              type={activeTab === "settings" ? "submit" : "button"}
+              form={activeTab === "settings" ? "settings" : undefined}
+              onClick={runPrimaryAction}
+            >
+              {busyKey && <BrailleSpinner />}
+              {activeMeta.cta}
+            </Button>
+          )}
         </TopBar>
         <div key={activeTab} className="content">
           {backupAlert && (

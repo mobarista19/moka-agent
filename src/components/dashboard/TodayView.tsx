@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { OverflowMenu, SegmentedControl, StatusBadge, TrafficDot } from "@/components/ui";
+import { OverflowMenu, StatusBadge, TrafficDot } from "@/components/ui";
 import type {
   CheckoutHandoffCard,
   ScriptCheckoutStatus,
@@ -24,16 +24,12 @@ import {
 } from "./useDashboard";
 
 const SAST = "Africa/Johannesburg";
-const FIRST_HOUR = 8;
-const LAST_HOUR = 17;
-const CHART_LABEL_HOURS = [8, 11, 14, 17] as const;
 
 type Filter = "all" | "checkout" | "waiting" | "callbacks";
-type RailMode = "breakdown" | "ai_calls";
 
 const FILTERS: readonly (readonly [Filter, string])[] = [
   ["all", "All"],
-  ["checkout", "Checkout"],
+  ["checkout", "Billing & discharge"],
   ["waiting", "Waiting & Rooms"],
   ["callbacks", "Callbacks"],
 ];
@@ -66,22 +62,6 @@ function sastParts(iso: string | null | undefined): SastParts | null {
 
 function formatTimeSast(iso: string | null | undefined): string {
   return sastParts(iso)?.time ?? "—";
-}
-
-/** Counts ISO timestamps that fall on `todayKey` into hourly SAST buckets 08:00–17:59. */
-function hourlyBuckets(
-  isoValues: readonly (string | null | undefined)[],
-  todayKey: string,
-): number[] {
-  const buckets = new Array<number>(LAST_HOUR - FIRST_HOUR + 1).fill(0);
-  for (const iso of isoValues) {
-    const p = sastParts(iso);
-    if (!p || p.dateKey !== todayKey) continue;
-    if (p.hour < FIRST_HOUR || p.hour > LAST_HOUR) continue;
-    const index = p.hour - FIRST_HOUR;
-    buckets[index] = (buckets[index] ?? 0) + 1;
-  }
-  return buckets;
 }
 
 function useNow(intervalMs = 60_000): number {
@@ -120,147 +100,6 @@ function toPharmacy(
 
 function titleCase(value: string): string {
   return value.replaceAll("_", " ");
-}
-
-// ---- flow-curve + rings ------------------------------------------------------
-
-type Pt = { x: number; y: number };
-
-/** Catmull-Rom → cubic Bézier path through every point. */
-function smoothPath(points: readonly Pt[], minY: number, maxY: number): string {
-  if (points.length === 0) return "";
-  const at = (i: number): Pt =>
-    points[Math.min(Math.max(i, 0), points.length - 1)] as Pt;
-  const clampY = (y: number) => Math.min(Math.max(y, minY), maxY);
-  const first = at(0);
-  let d = `M${first.x.toFixed(1)},${first.y.toFixed(1)}`;
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const p0 = at(i - 1);
-    const p1 = at(i);
-    const p2 = at(i + 1);
-    const p3 = at(i + 2);
-    const c1x = p1.x + (p2.x - p0.x) / 6;
-    const c1y = clampY(p1.y + (p2.y - p0.y) / 6);
-    const c2x = p2.x - (p3.x - p1.x) / 6;
-    const c2y = clampY(p2.y - (p3.y - p1.y) / 6);
-    d += ` C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
-  }
-  return d;
-}
-
-function FlowChart({ counts, label }: { counts: readonly number[]; label: string }) {
-  const W = 280;
-  const H = 116;
-  const PX = 18;
-  const PT = 10;
-  const PB = 24;
-  const innerW = W - PX * 2;
-  const innerH = H - PT - PB;
-  const baseline = PT + innerH;
-  const max = Math.max(1, ...counts);
-  const steps = Math.max(1, counts.length - 1);
-  const points: Pt[] = counts.map((count, i) => ({
-    x: PX + (innerW * i) / steps,
-    y: PT + innerH * (1 - count / max),
-  }));
-  const curve = smoothPath(points, PT, baseline);
-  const first = points[0];
-  const last = points[points.length - 1];
-  const area =
-    first && last
-      ? `${curve} L${last.x.toFixed(1)},${baseline} L${first.x.toFixed(1)},${baseline} Z`
-      : "";
-  const total = counts.reduce((sum, n) => sum + n, 0);
-
-  return (
-    <div className="flow-chart-wrap">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        role="img"
-        aria-label={`${label}: ${total} between 08:00 and 17:00 SAST`}
-      >
-        {[0, 0.5, 1].map((t) => (
-          <line
-            key={t}
-            className="chart-grid"
-            x1={PX}
-            x2={W - PX}
-            y1={PT + innerH * t}
-            y2={PT + innerH * t}
-            strokeWidth={1}
-            strokeDasharray="2 4"
-          />
-        ))}
-        <path className="chart-area" d={area} />
-        <path className="chart-curve" d={curve} strokeLinecap="round" />
-        {CHART_LABEL_HOURS.map((hour) => (
-          <text
-            key={hour}
-            x={PX + (innerW * (hour - FIRST_HOUR)) / steps}
-            y={H - 6}
-            textAnchor="middle"
-          >
-            {String(hour).padStart(2, "0")}:00
-          </text>
-        ))}
-      </svg>
-      <small style={{ marginTop: 6 }}>
-        {label} · {total} today (08:00–17:00 SAST)
-      </small>
-    </div>
-  );
-}
-
-function Ring({ label, value, total }: { label: string; value: number; total: number }) {
-  const r = 18;
-  const circumference = 2 * Math.PI * r;
-  const ratio = total > 0 ? Math.min(value / total, 1) : 0;
-  const percent = Math.round(ratio * 100);
-  return (
-    <div className="ring-card">
-      <svg
-        width={48}
-        height={48}
-        viewBox="0 0 48 48"
-        role="img"
-        aria-label={`${label}: ${percent}% (${value} of ${total})`}
-      >
-        <circle
-          className="ring-track"
-          cx={24}
-          cy={24}
-          r={r}
-          fill="none"
-          strokeWidth={4}
-        />
-        <circle
-          className="ring-value"
-          cx={24}
-          cy={24}
-          r={r}
-          fill="none"
-          strokeWidth={4}
-          strokeLinecap="round"
-          strokeDasharray={`${(circumference * ratio).toFixed(2)} ${circumference.toFixed(2)}`}
-          transform="rotate(-90 24 24)"
-        />
-        <text
-          x={24}
-          y={27}
-          textAnchor="middle"
-          fontSize={10}
-          fontWeight={500}
-          fill="var(--foreground)"
-        >
-          {percent}%
-        </text>
-      </svg>
-      <small>{label}</small>
-      <small>
-        {value} of {total}
-      </small>
-    </div>
-  );
 }
 
 // ---- Phase 1 pharmacy dispatch -----------------------------------------------
@@ -325,16 +164,12 @@ export default function TodayView({ model }: { model: Dashboard }) {
     walkIns,
     appointments,
     callbacks,
-    callLogs,
     patients,
     staffProfiles,
     busyKey,
     defaultFee,
     pmsEnabled,
     pmsLabel,
-    openCallbacksCount,
-    activeRoomsCount,
-    todaySeenCount,
     copyForPms,
     copyText,
     issueReceipt,
@@ -350,7 +185,6 @@ export default function TodayView({ model }: { model: Dashboard }) {
   } = model;
 
   const [filter, setFilter] = useState<Filter>("all");
-  const [railMode, setRailMode] = useState<RailMode>("breakdown");
   const now = useNow();
   const todayKey = sastParts(new Date(now).toISOString())?.dateKey ?? "";
   const clinician = isClinicianRole(role);
@@ -401,57 +235,6 @@ export default function TodayView({ model }: { model: Dashboard }) {
     if (patient) openPatientInTab(patient, "scripts");
     else setTab("scripts");
   };
-
-  // ---- rail data -----------------------------------------------------------------
-
-  const breakdownCounts = hourlyBuckets(
-    [
-      ...appointments
-        .filter((a) => a.status !== "cancelled")
-        .map((a) => a.starts_at),
-      ...walkIns.map((w) => w.checked_in_at),
-      ...checkoutHandoffs.map((h) => h.createdAt),
-    ],
-    todayKey,
-  );
-  const aiCallCounts = hourlyBuckets(
-    [
-      ...callLogs.map((c) => c.started_at ?? c.created_at),
-      ...callbacks.map((c) => c.created_at),
-    ],
-    todayKey,
-  );
-
-  const todaysAppointments = appointments.filter(
-    (a) =>
-      a.status !== "cancelled" && sastParts(a.starts_at)?.dateKey === todayKey,
-  );
-  const todaysWalkIns = walkIns.filter(
-    (w) => sastParts(w.checked_in_at)?.dateKey === todayKey,
-  );
-  const visitsTotal = todaysAppointments.length + todaysWalkIns.length;
-  const medicalAidVisits =
-    todaysAppointments.filter((a) => a.payment_type === "medical_aid").length +
-    todaysWalkIns.filter((w) => w.payment_type === "medical_aid").length;
-  const cashVisits =
-    todaysAppointments.filter((a) => a.payment_type === "cash").length +
-    todaysWalkIns.filter((w) => w.payment_type === "cash").length;
-  const aiBooked = todaysAppointments.filter(
-    (a) => a.source === "voice_ai" || a.source === "whatsapp",
-  ).length;
-
-  const afterHoursCalls = callLogs.filter((c) => c.is_after_hours).length;
-  const emergencyReferrals = callLogs.filter(
-    (c) => c.outcome === "emergency_referred" || c.emergency_triggered,
-  ).length;
-  const abandoned = callLogs.filter((c) => c.channel === "voice_ai" && c.outcome === "dropped").length;
-  const recentCalls = [...callLogs]
-    .sort(
-      (a, b) =>
-        Date.parse(b.started_at ?? b.created_at) -
-        Date.parse(a.started_at ?? a.created_at),
-    )
-    .slice(0, 6);
 
   const show = (group: Exclude<Filter, "all">) => filter === "all" || filter === group;
 
@@ -540,16 +323,16 @@ export default function TodayView({ model }: { model: Dashboard }) {
           ))}
         </div>
 
-        {/* ── Ready for Checkout ── */}
+        {/* ── Billing & discharge ── */}
         {show("checkout") && (
-          <section aria-label="Ready for Checkout">
+          <section aria-label="Billing and discharge">
             <div className="tl-group-header">
               <TrafficDot tone="green" />
-              <span>Ready for Checkout</span>
+              <span>Billing &amp; discharge</span>
               <span style={{ marginLeft: "auto" }}>{readyCards.length}</span>
             </div>
             {readyCards.length === 0 && (
-              <p style={{ padding: "10px 6px" }}>No checkouts waiting.</p>
+              <p style={{ padding: "10px 6px" }}>No one is waiting for billing and discharge.</p>
             )}
             {readyCards.map((card) => {
               const sick = sickNoteBadge(card.sickNoteStatus);
@@ -593,7 +376,7 @@ export default function TodayView({ model }: { model: Dashboard }) {
                       type="button"
                       onClick={() => void completeCheckoutHandoff(card.id)}
                     >
-                      Complete Checkout
+                      Discharge
                     </button>
                     {pmsEnabled && (
                       <button
@@ -876,109 +659,6 @@ export default function TodayView({ model }: { model: Dashboard }) {
           </section>
         )}
       </div>
-
-      {/* ── Today's Flow rail ── */}
-      <aside className="today-rail" aria-label="Today's Flow">
-        <h2 className="section-title">Today&apos;s Flow</h2>
-        <div className="flow-counters">
-          <div>
-            <TrafficDot tone="red" size="sm" />
-            <strong>{openCallbacksCount}</strong>
-            <small>Callbacks</small>
-          </div>
-          <div>
-            <TrafficDot tone="yellow" size="sm" />
-            <strong>{activeRoomsCount}</strong>
-            <small>Active</small>
-          </div>
-          <div>
-            <TrafficDot tone="green" size="sm" />
-            <strong>{todaySeenCount}</strong>
-            <small>Seen</small>
-          </div>
-        </div>
-
-        <SegmentedControl
-          label="Flow view"
-          value={railMode}
-          onChange={setRailMode}
-          options={
-            [
-              ["breakdown", "Breakdown"],
-              ["ai_calls", "AI Calls"],
-            ] as const
-          }
-        />
-
-        {railMode === "breakdown" ? (
-          <>
-            <FlowChart
-              counts={breakdownCounts}
-              label="Visits, walk-ins & checkouts"
-            />
-            <div className="ring-grid">
-              <Ring label="Medical Aid" value={medicalAidVisits} total={visitsTotal} />
-              <Ring label="Cash" value={cashVisits} total={visitsTotal} />
-              <Ring label="AI Booked" value={aiBooked} total={visitsTotal} />
-              <Ring label="Walk-ins" value={todaysWalkIns.length} total={visitsTotal} />
-            </div>
-          </>
-        ) : (
-          <>
-            <FlowChart counts={aiCallCounts} label="AI calls & callbacks" />
-            <div className="flow-counters" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
-              <div>
-                <strong>{callLogs.length}</strong>
-                <small>Total calls</small>
-              </div>
-              <div>
-                <strong>{afterHoursCalls}</strong>
-                <small>After hours</small>
-              </div>
-              <div>
-                <strong>{emergencyReferrals}</strong>
-                <small>Emergency referrals</small>
-              </div>
-              <div>
-                <strong>{abandoned}</strong>
-                <small>Abandoned voice calls</small>
-              </div>
-            </div>
-            <div>
-              <p className="eyebrow">Recent calls</p>
-              {recentCalls.length === 0 ? (
-                <p>No AI calls logged yet.</p>
-              ) : (
-                recentCalls.map((c) => (
-                  <div key={c.id} className="op-row" style={{ minHeight: 40 }}>
-                    <TrafficDot
-                      size="sm"
-                      tone={
-                        c.outcome === "emergency_referred" || c.emergency_triggered
-                          ? "red"
-                          : c.outcome === "dropped" ||
-                              c.outcome === "failed" ||
-                              c.outcome === "callback_requested"
-                            ? "yellow"
-                            : "green"
-                      }
-                    />
-                    <div className="grow">
-                      <div>{titleCase(c.channel)}</div>
-                      <small>
-                        {model.mode === "demo" && c.outcome === "whatsapp_sent" ? "Simulated WhatsApp" :
-                          c.outcome ? titleCase(c.outcome) : c.ended_at ? "Ended" : "In progress"} ·{" "}
-                        {(c.detected_language ?? "—").toUpperCase()} ·{" "}
-                        {formatTimeSast(c.started_at ?? c.created_at)} SAST
-                      </small>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </>
-        )}
-      </aside>
     </div>
   );
 }
