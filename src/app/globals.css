@@ -3137,3 +3137,348 @@ aside.sidebar.collapsed .sb-user {
     display: none !important;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   QR self check-in (public, phone first) and the walk-in poster
+   --------------------------------------------------------------------------- */
+.ci-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 12px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--brand-aqua);
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--brand-aqua) 10%, transparent);
+  color: var(--foreground);
+  text-decoration: none;
+  font-size: 15px;
+}
+.ci-banner small {
+  color: var(--muted-foreground);
+}
+.ci {
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 12px 16px 48px;
+  min-height: 100dvh;
+}
+.ci-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  gap: 8px;
+}
+.ci-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ci-step,
+.ci-clinic {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.ci-progress {
+  height: 3px;
+  margin: 4px 0 8px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.ci-progress span {
+  display: block;
+  height: 100%;
+  background: var(--brand-aqua);
+  transition: width 0.2s;
+}
+.ci-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 8px 0;
+}
+.ci-card h1 {
+  font-family: var(--font-editorial);
+  font-size: 26px;
+  line-height: 1.2;
+}
+.ci-card h2 {
+  font-size: 15px;
+  margin-top: 8px;
+}
+.ci-card h2 small {
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.ci-sub,
+.ci-note {
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+.ci-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ci-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.ci :is(input:not([type="checkbox"]):not([type="radio"]), select) {
+  min-height: 48px;
+  font-size: 16px; /* 16px stops iOS zooming into the field */
+  width: 100%;
+}
+.ci .segments button {
+  min-height: 48px;
+  font-size: 15px;
+}
+.ci-next {
+  width: 100%;
+  min-height: 52px;
+  font-size: 16px;
+  margin-top: 6px;
+}
+.ci-dob {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1.2fr;
+  gap: 8px;
+}
+.ci-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ci-chip {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--input);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 15px;
+}
+.ci-chip[aria-pressed="true"] {
+  background: var(--brand-aqua);
+  border-color: var(--brand-aqua);
+  color: #fff;
+}
+.ci-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ci-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 16px;
+  min-height: 72px;
+  text-align: left;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+}
+.ci-choice span {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.ci-choice:hover,
+.ci-choice:focus-visible {
+  border-color: var(--brand-aqua);
+}
+.ci-guardian {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.ci-consent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.ci-consent label {
+  flex: 1;
+  min-width: 0;
+}
+.ci-link {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--brand-aqua);
+  font-size: 14px;
+  text-decoration: underline;
+}
+.ci-read {
+  flex-basis: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--muted);
+  font-size: 13px;
+  max-height: 200px;
+  overflow: auto;
+}
+.ci-read p + p {
+  margin-top: 8px;
+}
+.ci-placeholder {
+  color: var(--status-warning);
+  font-weight: 600;
+}
+.ci-sig canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  touch-action: none; /* the page must not scroll while signing */
+  border: 1px dashed var(--input);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+  cursor: crosshair;
+}
+.ci-sig-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.ci-rows {
+  display: flex;
+  flex-direction: column;
+}
+.ci-row {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ci-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ci-row-head small {
+  display: block;
+  color: var(--muted-foreground);
+}
+.ci-resign {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ci-done p {
+  font-size: 16px;
+}
+.poster-page {
+  min-height: 100dvh;
+  padding: 16px;
+  background: #f4f4f5;
+  color: #111113;
+}
+.poster-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  max-width: 800px;
+  margin: 0 auto 16px;
+}
+.poster-actions a {
+  color: #111113;
+}
+.poster {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 48px 32px;
+  text-align: center;
+  background: #fff;
+  color: #111113;
+  border: 1px solid #d4d4d8;
+}
+.poster * {
+  color: #111113;
+}
+.poster-clinic {
+  font-size: 22px;
+  letter-spacing: 0.04em;
+}
+.poster h1 {
+  font-family: var(--font-editorial);
+  font-size: 56px;
+  line-height: 1.1;
+  margin-top: 24px;
+}
+.poster h2 {
+  font-family: var(--font-editorial);
+  font-size: 44px;
+  font-weight: 500;
+}
+.poster-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 320px;
+  height: 320px;
+  max-width: 100%;
+  margin: 32px auto;
+  padding: 16px;
+  border: 4px dashed #71717a;
+  font-size: 14px;
+}
+.poster-qr strong {
+  font-size: 22px;
+}
+.poster-lead {
+  font-size: 22px;
+}
+.poster-url {
+  margin: 8px 0 24px;
+  font-size: 34px;
+  font-weight: 600;
+  word-break: break-all;
+}
+.poster-foot {
+  font-size: 20px;
+}
+@media print {
+  .poster-actions {
+    display: none;
+  }
+  .poster-page {
+    padding: 0;
+    background: #fff;
+  }
+  .poster {
+    border: 0;
+  }
+}
+@media (max-width: 480px) {
+  .poster h1 {
+    font-size: 40px;
+  }
+  .poster h2 {
+    font-size: 32px;
+  }
+  .poster-url {
+    font-size: 24px;
+  }
+}

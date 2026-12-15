@@ -7,7 +7,7 @@
 import type { PatientRow } from "../supabase/types";
 import type { UpdatePatientDetailsInput } from "./types";
 
-const COLUMN_BY_FIELD: Record<keyof UpdatePatientDetailsInput, keyof PatientRow> = {
+export const COLUMN_BY_FIELD: Record<keyof UpdatePatientDetailsInput, keyof PatientRow> = {
   fullName: "full_name",
   phoneE164: "phone_e164",
   email: "email",
@@ -26,6 +26,13 @@ const COLUMN_BY_FIELD: Record<keyof UpdatePatientDetailsInput, keyof PatientRow>
   emergencyContactRelationship: "emergency_contact_relationship",
   paymentType: "payment_type",
   medicalAidScheme: "medical_aid_scheme",
+  preferredName: "preferred_name",
+  medicalAidPlan: "medical_aid_plan",
+  medicalAidMemberNumber: "medical_aid_member_number",
+  medicalAidDependantCode: "medical_aid_dependant_code",
+  medicalAidMainMemberName: "medical_aid_main_member_name",
+  medicalAidMainMemberIdNumber: "medical_aid_main_member_id_number",
+  whatsappOptIn: "whatsapp_opt_in",
 };
 
 export function patientDetailsColumns(patch: UpdatePatientDetailsInput): Partial<PatientRow> {
@@ -35,6 +42,15 @@ export function patientDetailsColumns(patch: UpdatePatientDetailsInput): Partial
     if (value !== undefined) out[column] = value;
   }
   // Cash patients carry no scheme; an ID number always has a type.
-  if (out.payment_type === "cash") out.medical_aid_scheme = null;
+  if (out.payment_type === "cash") {
+    out.medical_aid_scheme = null;
+    out.medical_aid_plan = null;
+    out.medical_aid_member_number = null;
+    out.medical_aid_dependant_code = null;
+    out.medical_aid_main_member_name = null;
+    out.medical_aid_main_member_id_number = null;
+  }
+  if (patch.whatsappOptIn === true) out.whatsapp_opt_in_at = new Date().toISOString();
+  if (patch.whatsappOptIn === false) out.whatsapp_opt_in_at = null;
   return out as Partial<PatientRow>;
 }

@@ -1,5 +1,6 @@
 /**
- * PATCH /api/walk-ins/[id] — move a walk-in patient through waiting -> in_consult -> done / left.
+ * PATCH /api/walk-ins/[id] — move a walk-in patient through waiting -> in_consult -> done / left,
+ * or record that reception checked their ID ({ confirmId: true }).
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -16,11 +17,28 @@ export async function PATCH(
   try {
     const staff = await requireStaffIdentity(request);
     const { id } = await context.params;
-    let body: { status?: WalkInStatus };
+    let body: { status?: WalkInStatus; confirmId?: boolean };
     try {
-      body = (await request.json()) as { status?: WalkInStatus };
+      body = (await request.json()) as { status?: WalkInStatus; confirmId?: boolean };
     } catch {
       return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+
+    if (body.confirmId === true && body.status === undefined) {
+      const repo = getStaffRepository(staff.accessToken);
+      const checked = await repo.confirmWalkInId(staff.clinicId, id);
+      if (!checked) {
+        return NextResponse.json({ error: "Walk-in entry not found" }, { status: 404 });
+      }
+      await repo.recordAuditEvent({
+        clinicId: staff.clinicId,
+        actorUserId: staff.userId,
+        eventType: "walk_in.id_confirmed",
+        entityType: "walk_in_queue",
+        entityId: checked.id,
+        metadata: { acted_by_member_id: staff.memberId },
+      });
+      return NextResponse.json({ walkIn: checked });
     }
 
     if (!body.status || !ALLOWED.includes(body.status)) {

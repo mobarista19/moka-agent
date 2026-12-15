@@ -22,6 +22,7 @@ import type {
   ClinicalNoteRow,
   ClinicRow,
   DeliveryStatus,
+  ConsentDocumentKey,
   GuardianRow,
   Json,
   MessageCategory,
@@ -30,6 +31,8 @@ import type {
   PatientIdType,
   PatientRow,
   PatientSexValue,
+  PatientConsentRow,
+  PatientIntakeHealthRow,
   PaymentType,
   PreferredInvoiceChannel,
   ReceiptPaymentMethod,
@@ -39,6 +42,7 @@ import type {
   UrgencyFlag,
   WalkInPriority,
   WalkInQueueRow,
+  WalkInSource,
   WalkInStatus,
   WhatsAppAgentConversationRow,
   AgentConversationStage,
@@ -137,6 +141,14 @@ export interface UpdatePatientDetailsInput {
   emergencyContactRelationship?: string | null;
   paymentType?: PaymentType;
   medicalAidScheme?: string | null;
+  preferredName?: string | null;
+  medicalAidPlan?: string | null;
+  medicalAidMemberNumber?: string | null;
+  medicalAidDependantCode?: string | null;
+  medicalAidMainMemberName?: string | null;
+  medicalAidMainMemberIdNumber?: string | null;
+  /** true records the opt-in time; false withdraws it. */
+  whatsappOptIn?: boolean;
 }
 
 export interface PatientWithGuardians extends PatientRow {
@@ -153,6 +165,37 @@ export interface CreateWalkInInput {
   patientEmail?: string | null;
   priority?: WalkInPriority;
   checkedInByMemberId?: string | null;
+  /** Link straight to a known patient (skips the email-based create-or-link). */
+  patientId?: string | null;
+  /** Defaults to "desk". */
+  source?: WalkInSource;
+}
+
+export interface AddGuardianInput {
+  clinicId: string;
+  patientId: string;
+  guardianName: string;
+  phoneE164: string;
+  relationship: string | null;
+  idNumber?: string | null;
+  signsToday?: boolean;
+}
+
+export interface CreatePatientConsentInput {
+  clinicId: string;
+  patientId: string;
+  documentKey: ConsentDocumentKey;
+  documentVersion: string;
+  signerName: string;
+  signerRelationship: string;
+  signatureData: string | null;
+  source: "self_checkin" | "desk";
+}
+
+export interface CreateIntakeHealthInput {
+  clinicId: string;
+  patientId: string;
+  answers: Json;
 }
 
 export interface CreateRoomInput {
@@ -337,6 +380,23 @@ export interface MokaRepository {
     patch: UpdatePatientDetailsInput,
   ): Promise<PatientWithGuardians | null>;
 
+  /** Exact match on the stored ID or passport number (already normalised). */
+  findPatientByIdNumber(clinicId: string, idNumber: string): Promise<PatientRow | null>;
+  findPatientByPhone(clinicId: string, phoneE164: string): Promise<PatientRow | null>;
+  /** Adds a guardian unless one with the same name and phone already exists. */
+  addGuardian(input: AddGuardianInput): Promise<GuardianRow>;
+
+  // Self check-in: signed consents (append-only) and clinician-only health answers
+  createPatientConsent(input: CreatePatientConsentInput): Promise<PatientConsentRow>;
+  getLatestConsent(
+    clinicId: string,
+    patientId: string,
+    documentKey: ConsentDocumentKey,
+  ): Promise<PatientConsentRow | null>;
+  createIntakeHealth(input: CreateIntakeHealthInput): Promise<PatientIntakeHealthRow>;
+  /** Clinician-only: callers must be gated to owner/clinician (RLS enforces the same). */
+  listIntakeHealth(clinicId: string, patientId: string): Promise<PatientIntakeHealthRow[]>;
+
   // Walk-in queue
   listWalkIns(clinicId: string): Promise<WalkInQueueRow[]>;
   createWalkIn(input: CreateWalkInInput): Promise<WalkInQueueRow>;
@@ -351,6 +411,8 @@ export interface MokaRepository {
   listRooms(clinicId: string): Promise<RoomRow[]>;
   createRoom(clinicId: string, input: CreateRoomInput): Promise<RoomRow>;
   updateRoom(clinicId: string, roomId: string, patch: UpdateRoomInput): Promise<RoomRow | null>;
+  /** Records that reception checked the patient's ID. Returns null when not found. */
+  confirmWalkInId(clinicId: string, walkInId: string): Promise<WalkInQueueRow | null>;
 
   // Cash / private-pay receipts
   listCashReceipts(clinicId: string, limit?: number): Promise<CashReceiptRow[]>;
