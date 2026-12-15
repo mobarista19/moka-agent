@@ -14,9 +14,11 @@
 
 import { randomUUID } from "node:crypto";
 import { rangesOverlap } from "../booking";
+import { patientDetailsColumns } from "./patient-details";
 import {
   buildCheckoutHandoffCard,
   withFollowUpBooking,
+  withPatientEmail,
   type CheckoutFollowUpBooking,
   type CheckoutHandoffCard,
   type CreateCheckoutHandoffInput,
@@ -63,6 +65,7 @@ import {
   type UpdateCallbackInput,
   type UpdateClinicSettingsInput,
   type UpdateStaffProfileInput,
+  type UpdatePatientDetailsInput,
   type UpsertCallLogInput,
   type UpsertPatientInput,
 } from "./types";
@@ -324,6 +327,8 @@ export class DemoMemoryRepository implements MokaRepository {
       admin_notes: "Prefers morning slots; cash / card patient",
       whatsapp_opt_in: true,
       whatsapp_opt_in_at: nowIso,
+      email: "lerato.sandbox@example.com",
+      preferred_invoice_channel: "email",
       preferred_pharmacy_name: "Clicks Maponya Mall",
       preferred_pharmacy_email: "pharmacy.maponya@clicks.co.za",
       preferred_pharmacy_phone: "+27119384010",
@@ -366,6 +371,18 @@ export class DemoMemoryRepository implements MokaRepository {
       admin_notes: "Confirm network benefit in VeriClaim at check-in",
       whatsapp_opt_in: true,
       whatsapp_opt_in_at: nowIso,
+      email: "thabo.sandbox@example.com",
+      id_type: "sa_id",
+      id_number: "9203150123082",
+      date_of_birth: "1992-03-15",
+      sex: "female",
+      address_line: "12 Sandbox Street",
+      city: "Sandton",
+      postal_code: "2196",
+      emergency_contact_name: "Sandbox Contact",
+      emergency_contact_phone_e164: "+27110001002",
+      emergency_contact_relationship: "Spouse",
+      preferred_invoice_channel: "both",
       preferred_pharmacy_name: "Clicks Sandton City",
       preferred_pharmacy_email: "pharmacy.sandtoncity@clicks.co.za",
       preferred_pharmacy_phone: "+27117842100",
@@ -970,6 +987,7 @@ export class DemoMemoryRepository implements MokaRepository {
           preferred_pharmacy_name: pharmacyField(input.preferredPharmacyName, existing.preferred_pharmacy_name),
           preferred_pharmacy_email: pharmacyField(input.preferredPharmacyEmail, existing.preferred_pharmacy_email),
           preferred_pharmacy_phone: pharmacyField(input.preferredPharmacyPhone, existing.preferred_pharmacy_phone),
+          email: input.email !== undefined ? input.email?.trim() || null : (existing.email ?? null),
           updated_at: nowIso,
         }
       : {
@@ -986,6 +1004,8 @@ export class DemoMemoryRepository implements MokaRepository {
           preferred_pharmacy_name: pharmacyField(input.preferredPharmacyName, null),
           preferred_pharmacy_email: pharmacyField(input.preferredPharmacyEmail, null),
           preferred_pharmacy_phone: pharmacyField(input.preferredPharmacyPhone, null),
+          email: input.email?.trim() || null,
+          preferred_invoice_channel: "whatsapp",
           created_at: nowIso,
           updated_at: nowIso,
         };
@@ -1014,6 +1034,33 @@ export class DemoMemoryRepository implements MokaRepository {
     };
   }
 
+  async updatePatientDetails(
+    clinicId: string,
+    patientId: string,
+    patch: UpdatePatientDetailsInput,
+  ): Promise<PatientWithGuardians | null> {
+    const existing = this.patients.get(patientId);
+    if (!existing || existing.clinic_id !== clinicId) return null;
+    const columns = patientDetailsColumns(patch);
+    for (const other of this.patients.values()) {
+      if (other.id === patientId || other.clinic_id !== clinicId) continue;
+      if (columns.phone_e164 && other.phone_e164 === columns.phone_e164) {
+        throw new RepoError("Another patient already has this phone number", "23505");
+      }
+      const idType = columns.id_type !== undefined ? columns.id_type : existing.id_type;
+      const idNumber = columns.id_number !== undefined ? columns.id_number : existing.id_number;
+      if (idNumber && other.id_number === idNumber && other.id_type === idType) {
+        throw new RepoError("Another patient already has this ID number", "23505");
+      }
+    }
+    const row: PatientRow = { ...existing, ...columns, updated_at: new Date().toISOString() };
+    this.patients.set(row.id, row);
+    return {
+      ...row,
+      guardians: [...this.guardians.values()].filter((g) => g.clinic_id === clinicId && g.patient_id === row.id),
+    };
+  }
+
   async listWalkIns(clinicId: string): Promise<WalkInQueueRow[]> {
     const priorityRank = { urgent_triage: 0, priority_child_elderly: 1, standard: 2 } as const;
     return [...this.walkIns.values()]
@@ -1029,10 +1076,32 @@ export class DemoMemoryRepository implements MokaRepository {
 
   async createWalkIn(input: CreateWalkInInput): Promise<WalkInQueueRow> {
     const nowIso = new Date().toISOString();
+    // An email given at check-in is saved on the patient (created by phone if new).
+    let patientId: string | null = null;
+    const email = input.patientEmail?.trim();
+    if (email) {
+      const existing = [...this.patients.values()].find(
+        (p) => p.clinic_id === input.clinicId && p.phone_e164 === input.patientPhoneE164,
+      );
+      if (existing) {
+        this.patients.set(existing.id, { ...existing, email, updated_at: nowIso });
+        patientId = existing.id;
+      } else {
+        const created = await this.upsertPatient({
+          clinicId: input.clinicId,
+          fullName: input.patientName,
+          phoneE164: input.patientPhoneE164,
+          paymentType: input.paymentType,
+          medicalAidScheme: input.medicalAidScheme,
+          email,
+        });
+        patientId = created.id;
+      }
+    }
     const row: WalkInQueueRow = {
       id: randomUUID(),
       clinic_id: input.clinicId,
-      patient_id: null,
+      patient_id: patientId,
       patient_name: input.patientName,
       patient_phone_e164: input.patientPhoneE164,
       payment_type: input.paymentType ?? "unknown",
@@ -1488,8 +1557,10 @@ export class DemoMemoryRepository implements MokaRepository {
   }
 
   async listCheckoutHandoffs(clinicId: string): Promise<CheckoutHandoffCard[]> {
+    const patients = [...this.patients.values()].filter((p) => p.clinic_id === clinicId);
     return [...this.checkoutHandoffs.values()]
       .filter((h) => h.clinicId === clinicId)
+      .map((h) => withPatientEmail(h, patients))
       .sort((a, b) => {
         if (a.status !== b.status) return a.status === "ready" ? -1 : 1;
         return Date.parse(b.createdAt) - Date.parse(a.createdAt);
@@ -1505,7 +1576,10 @@ export class DemoMemoryRepository implements MokaRepository {
     }
     const card = buildCheckoutHandoffCard(randomUUID(), clinicId, input, new Date().toISOString());
     this.checkoutHandoffs.set(card.id, card);
-    return card;
+    return withPatientEmail(
+      card,
+      [...this.patients.values()].filter((p) => p.clinic_id === clinicId),
+    );
   }
 
   async recordCheckoutFollowUp(

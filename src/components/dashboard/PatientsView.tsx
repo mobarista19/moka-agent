@@ -14,6 +14,7 @@ import {
   searchSaPharmacies,
 } from "@/lib/clinical/sa-pharmacies";
 import { canSaveClinicSettings, isClinicianRole } from "@/lib/staff/profiles";
+import PatientDetailsPanel from "./PatientDetailsPanel";
 import {
   type Dashboard,
   type PatientItem,
@@ -233,6 +234,7 @@ export default function PatientsView({ model }: { model: Dashboard }) {
     searchPatients,
     selectPatient,
     savePatientPreferredPharmacy,
+    savePatientDetails,
     openPatientInTab,
     appliedSearchRef,
   } = model;
@@ -293,7 +295,7 @@ export default function PatientsView({ model }: { model: Dashboard }) {
         <div className="patients">
           <section>
             <div className="line">
-              <p className="grow">Admin details only. No ID or membership numbers.</p>
+              <p className="grow">Admin details only. No medical aid membership numbers.</p>
               <Button size="sm" onClick={() => setActiveModal("patient")}>
                 + Add Patient
               </Button>
@@ -410,20 +412,13 @@ export default function PatientsView({ model }: { model: Dashboard }) {
                   )}
                 </div>
 
+                <PatientDetailsPanel
+                  key={patient.id}
+                  patient={patient}
+                  save={savePatientDetails}
+                />
+
                 <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-                  <dt className="eyebrow">Phone</dt>
-                  <dd>
-                    <code>{patient.phone_e164}</code>
-                  </dd>
-                  <dt className="eyebrow">Language</dt>
-                  <dd>{languageLabel(patient.preferred_language)}</dd>
-                  <dt className="eyebrow">Payment</dt>
-                  <dd>
-                    {formatPaymentLabel(
-                      patient.payment_type,
-                      patient.medical_aid_scheme,
-                    )}
-                  </dd>
                   <dt className="eyebrow">WhatsApp</dt>
                   <dd>
                     {patient.whatsapp_opt_in

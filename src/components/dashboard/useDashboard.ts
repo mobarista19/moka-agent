@@ -224,7 +224,8 @@ export default function useDashboard() {
 
   // Walk-in check-in form
   const [wiName, setWiName] = useState("");
-  const [wiPhone, setWiPhone] = useState("+27");
+  const [wiPhone, setWiPhone] = useState("");
+  const [wiEmail, setWiEmail] = useState("");
   const [wiPay, setWiPay] = useState<"cash" | "medical_aid">("cash");
   const [wiScheme, setWiScheme] = useState<string>(SA_MEDICAL_AID_SCHEMES[0]);
   const [wiPriority, setWiPriority] = useState<WalkInPriority>("standard");
@@ -599,7 +600,8 @@ export default function useDashboard() {
     setVisitSummary("");
     setFollowUpPlan("");
     setWiName("");
-    setWiPhone("+27");
+    setWiPhone("");
+    setWiEmail("");
     setPName("");
     setPPhone("+27");
     setGName("");
@@ -1072,7 +1074,9 @@ export default function useDashboard() {
     e.preventDefault();
     const r = await call("/api/walk-ins", "POST", {
       patientName: wiName,
+      // 082 123 4567 is fine: the server normalises it to +27.
       patientPhoneE164: wiPhone.trim(),
+      patientEmail: wiEmail.trim() || null,
       paymentType: wiPay,
       medicalAidScheme: wiPay === "medical_aid" ? wiScheme : null,
       priority: wiPriority,
@@ -1080,7 +1084,8 @@ export default function useDashboard() {
     if (r.ok) {
       flash(`${wiName.trim()} checked in to the walk-in queue.`);
       setWiName("");
-      setWiPhone("+27");
+      setWiPhone("");
+      setWiEmail("");
       setWiPriority("standard");
       void refresh();
     } else {
@@ -1188,6 +1193,26 @@ export default function useDashboard() {
       setSelectedPatient(updated);
     void refresh();
     return true;
+  }
+
+  /**
+   * Inline patient-detail edit. Returns the server's short message on failure so
+   * the field can show it in place (no global banner for a typo).
+   */
+  async function savePatientDetails(
+    patient: PatientItem,
+    patch: Record<string, unknown>,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const r = await call<{ patient: PatientItem }>(
+      `/api/patients/${patient.id}`,
+      "PATCH",
+      patch,
+    );
+    if (!r.ok) return { ok: false, error: r.json.error ?? "Could not save." };
+    const updated = r.json.patient;
+    if (updated) setSelectedPatient(updated);
+    void refresh();
+    return { ok: true };
   }
 
   function openPatientInTab(
@@ -1375,6 +1400,8 @@ export default function useDashboard() {
     setWiName,
     wiPhone,
     setWiPhone,
+    wiEmail,
+    setWiEmail,
     wiPay,
     setWiPay,
     wiScheme,
@@ -1446,6 +1473,7 @@ export default function useDashboard() {
     submitPatient,
     selectPatient,
     savePatientPreferredPharmacy,
+    savePatientDetails,
     openPatientInTab,
     saveNote,
     saveSettings,

@@ -28,13 +28,11 @@ const PAID_BY_LABEL: Record<PaidBy, string> = {
 
 /** Patient email from the card, or the patient directory, once either carries one. */
 function emailOnFile(card: CheckoutHandoffCard, model: Dashboard): string | null {
-  const fromCard = (card as CheckoutHandoffCard & { patientEmail?: string | null }).patientEmail;
-  if (fromCard?.trim()) return fromCard.trim();
+  if (card.patientEmail?.trim()) return card.patientEmail.trim();
   const patient =
     model.patients.find((p) => card.patientId && p.id === card.patientId) ??
     model.patients.find((p) => p.phone_e164 === card.patientPhoneE164);
-  const fromPatient = (patient as (typeof patient & { email?: string | null }) | undefined)?.email;
-  return fromPatient?.trim() || null;
+  return patient?.email?.trim() || null;
 }
 
 export default function DischargePanel({
