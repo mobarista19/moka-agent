@@ -18,6 +18,7 @@ import {
   IconShield,
 } from "@/components/icons";
 import { initials } from "./PageBits";
+import RoomsSettings from "./RoomsSettings";
 import {
   DEFAULT_PMS_CLIPBOARD_TEMPLATE,
   SA_PMS_PRESETS,
@@ -482,6 +483,8 @@ export default function SettingsView({ model }: { model: Dashboard }) {
             </div>
           ))}
       </SettingsSection>
+
+      <RoomsSettings model={model} />
 
       <SettingsSection
         title="Diagnostics & activity"

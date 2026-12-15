@@ -44,6 +44,7 @@ import type {
   PatientRow,
   ServiceTypeRow,
   UrgencyFlag,
+  RoomRow,
   WalkInQueueRow,
   WalkInStatus,
   WhatsAppAgentConversationRow,
@@ -56,6 +57,7 @@ import {
   type CreateCashReceiptInput,
   type CreateClinicalNoteInput,
   type CreateStaffProfileInput,
+  type CreateRoomInput,
   type CreateWalkInInput,
   type CreateWhatsAppMessageInput,
   type MokaRepository,
@@ -64,8 +66,10 @@ import {
   type SaveAgentConversationInput,
   type UpdateCallbackInput,
   type UpdateClinicSettingsInput,
+  type UpdateRoomInput,
   type UpdateStaffProfileInput,
   type UpdatePatientDetailsInput,
+  type WalkInRoomAssignment,
   type UpsertCallLogInput,
   type UpsertPatientInput,
 } from "./types";
@@ -120,6 +124,7 @@ export class DemoMemoryRepository implements MokaRepository {
   private guardians = new Map<string, GuardianRow>();
   private appointments = new Map<string, AppointmentRow>();
   private walkIns = new Map<string, WalkInQueueRow>();
+  private rooms = new Map<string, RoomRow>();
   private cashReceipts = new Map<string, CashReceiptRow>();
   private clinicalNotes = new Map<string, ClinicalNoteRow>();
   private callLogs = new Map<string, CallLogRow>();
@@ -141,6 +146,7 @@ export class DemoMemoryRepository implements MokaRepository {
     this.guardians.clear();
     this.appointments.clear();
     this.walkIns.clear();
+    this.rooms.clear();
     this.cashReceipts.clear();
     this.clinicalNotes.clear();
     this.callLogs.clear();
@@ -737,6 +743,91 @@ export class DemoMemoryRepository implements MokaRepository {
     ];
     for (const w of inConsult) this.walkIns.set(w.id, w);
 
+    // Later today with Dr. Molefe, for the "Message patients" demo. Two are
+    // opted in to WhatsApp; the third is not ("no WhatsApp · call instead").
+    const todayPatient = (n: number, name: string, optIn: boolean): PatientRow => ({
+      id: `22222222-eeee-4222-8222-2222222222${n}`,
+      clinic_id: C.gp,
+      full_name: name,
+      phone_e164: `+2711000221${n}`,
+      preferred_language: "en",
+      payment_type: "cash",
+      medical_aid_scheme: null,
+      admin_notes: null,
+      whatsapp_opt_in: optIn,
+      whatsapp_opt_in_at: optIn ? minutesAgo(5000) : null,
+      created_at: minutesAgo(5000),
+      updated_at: minutesAgo(5000),
+    });
+    const todayVisits: Array<[number, string, boolean, number]> = [
+      [11, "Thabo Nkosi (Sandbox)", true, 45],
+      [12, "Ayanda Zulu (Sandbox)", true, 90],
+      [13, "Sizwe Ntuli (Sandbox)", false, 150],
+    ];
+    for (const [n, name, optIn, inMinutes] of todayVisits) {
+      const patient = todayPatient(n, name, optIn);
+      this.patients.set(patient.id, patient);
+      const startsAt = new Date(now.getTime() + inMinutes * 60_000);
+      const appt: AppointmentRow = {
+        id: `22222222-cccc-4222-8222-2222222222${n}`,
+        clinic_id: C.gp,
+        service_type_id: SANDBOX_SERVICE_IDS.gpConsult,
+        patient_id: patient.id,
+        call_log_id: null,
+        idempotency_key: `seed:gp:today-${n}`,
+        patient_name: patient.full_name,
+        patient_phone_e164: patient.phone_e164,
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + 20 * 60_000).toISOString(),
+        status: "confirmed",
+        source: n === 11 ? "whatsapp" : "staff",
+        payment_type: "cash",
+        medical_aid_scheme: null,
+        reminder_sent_at: null,
+        clinician_member_id: "staff-gp-molefe",
+        created_at: minutesAgo(300),
+        updated_at: minutesAgo(300),
+      };
+      this.appointments.set(appt.id, appt);
+    }
+
+    // Consulting rooms: Room 1 is mid-consult, Room 2 is on a short break.
+    const seedRoom = (
+      id: string,
+      clinicId: string,
+      name: string,
+      clinicianMemberId: string,
+      status: RoomRow["status"],
+      minutesInStatus: number,
+      currentWalkInId: string | null,
+    ): RoomRow => ({
+      id,
+      clinic_id: clinicId,
+      name,
+      clinician_member_id: clinicianMemberId,
+      status,
+      status_changed_at: minutesAgo(minutesInStatus),
+      running_late_minutes: 0,
+      running_late_set_at: null,
+      current_walk_in_id: currentWalkInId,
+      current_appointment_id: null,
+      created_at: minutesAgo(600),
+    });
+    for (const room of [
+      seedRoom("22222222-4444-4222-8222-222222222201", C.gp, "Room 1", "staff-gp-molefe", "busy", 10, "22222222-aaaa-4222-8222-222222222212"),
+      seedRoom("22222222-4444-4222-8222-222222222202", C.gp, "Room 2", "staff-gp-ndlovu", "break", 5, null),
+      seedRoom("11111111-4444-4111-8111-111111111201", C.dental, "Surgery 1", "staff-dental-naidoo", "busy", 6, "11111111-aaaa-4111-8111-111111111212"),
+    ]) {
+      this.rooms.set(room.id, room);
+    }
+    for (const [walkInId, roomId, memberId] of [
+      ["22222222-aaaa-4222-8222-222222222212", "22222222-4444-4222-8222-222222222201", "staff-gp-molefe"],
+      ["11111111-aaaa-4111-8111-111111111212", "11111111-4444-4111-8111-111111111201", "staff-dental-naidoo"],
+    ] as const) {
+      const w = this.walkIns.get(walkInId);
+      if (w) this.walkIns.set(walkInId, { ...w, room_id: roomId, clinician_member_id: memberId });
+    }
+
     const callLog = (
       id: string,
       clinicId: string,
@@ -916,6 +1007,44 @@ export class DemoMemoryRepository implements MokaRepository {
     const updated: AppointmentRow = {
       ...existing,
       status,
+      updated_at: new Date().toISOString(),
+    };
+    this.appointments.set(appointmentId, updated);
+    return updated;
+  }
+
+  async rescheduleAppointment(
+    clinicId: string,
+    appointmentId: string,
+    startsAtIso: string,
+    endsAtIso: string,
+  ): Promise<AppointmentRow | null> {
+    const existing = this.appointments.get(appointmentId);
+    if (!existing || existing.clinic_id !== clinicId) return null;
+    const start = new Date(startsAtIso);
+    const end = new Date(endsAtIso);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end.getTime() <= start.getTime()) {
+      throw new RepoError("Appointment end time must be after start time", "23514");
+    }
+    const throughBuffer = (date: Date, serviceId: string | null) =>
+      new Date(date.getTime() + (this.serviceTypes.get(serviceId ?? "")?.buffer_minutes ?? 0) * 60_000);
+    for (const other of this.appointments.values()) {
+      if (other.id === appointmentId || other.clinic_id !== clinicId || other.status !== "confirmed") continue;
+      if (
+        rangesOverlap(
+          { startsAt: start, endsAt: throughBuffer(end, existing.service_type_id) },
+          { startsAt: new Date(other.starts_at), endsAt: throughBuffer(new Date(other.ends_at), other.service_type_id) },
+        )
+      ) {
+        throw new RepoError("Appointment slot overlaps an existing confirmed booking", "23P01");
+      }
+    }
+    const updated: AppointmentRow = {
+      ...existing,
+      starts_at: start.toISOString(),
+      ends_at: end.toISOString(),
+      // The patient has not been reminded about the new time yet.
+      reminder_sent_at: null,
       updated_at: new Date().toISOString(),
     };
     this.appointments.set(appointmentId, updated);
@@ -1122,6 +1251,7 @@ export class DemoMemoryRepository implements MokaRepository {
     clinicId: string,
     walkInId: string,
     status: WalkInStatus,
+    assignment?: WalkInRoomAssignment,
   ): Promise<WalkInQueueRow | null> {
     const existing = this.walkIns.get(walkInId);
     if (!existing || existing.clinic_id !== clinicId) return null;
@@ -1131,9 +1261,80 @@ export class DemoMemoryRepository implements MokaRepository {
       status,
       called_at: status === "in_consult" ? (existing.called_at ?? nowIso) : existing.called_at,
       completed_at: status === "done" || status === "left" ? (existing.completed_at ?? nowIso) : existing.completed_at,
+      ...(assignment ? { room_id: assignment.roomId, clinician_member_id: assignment.clinicianMemberId } : {}),
     };
     this.walkIns.set(walkInId, updated);
     return updated;
+  }
+
+  async listRooms(clinicId: string): Promise<RoomRow[]> {
+    return [...this.rooms.values()]
+      .filter((r) => r.clinic_id === clinicId)
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.name.localeCompare(b.name))
+      .map((r) => ({ ...r }));
+  }
+
+  async createRoom(clinicId: string, input: CreateRoomInput): Promise<RoomRow> {
+    if (!this.clinics.has(clinicId)) throw new RepoError("Clinic not found", "404");
+    const name = input.name.trim();
+    if (!name) throw new RepoError("Room name is required", "23514");
+    const taken = [...this.rooms.values()].some(
+      (r) => r.clinic_id === clinicId && r.name.trim().toLowerCase() === name.toLowerCase(),
+    );
+    if (taken) throw new RepoError("A room with that name already exists", "23505");
+    const nowIso = new Date().toISOString();
+    const row: RoomRow = {
+      id: randomUUID(),
+      clinic_id: clinicId,
+      name,
+      clinician_member_id: input.clinicianMemberId ?? null,
+      status: "off",
+      status_changed_at: nowIso,
+      running_late_minutes: 0,
+      running_late_set_at: null,
+      current_walk_in_id: null,
+      current_appointment_id: null,
+      created_at: nowIso,
+    };
+    this.rooms.set(row.id, row);
+    return { ...row };
+  }
+
+  async updateRoom(clinicId: string, roomId: string, patch: UpdateRoomInput): Promise<RoomRow | null> {
+    const existing = this.rooms.get(roomId);
+    if (!existing || existing.clinic_id !== clinicId) return null;
+    const nowIso = new Date().toISOString();
+    const name = patch.name !== undefined ? patch.name.trim() : existing.name;
+    if (!name) throw new RepoError("Room name is required", "23514");
+    const clash = [...this.rooms.values()].some(
+      (r) =>
+        r.id !== roomId &&
+        r.clinic_id === clinicId &&
+        r.name.trim().toLowerCase() === name.toLowerCase(),
+    );
+    if (clash) throw new RepoError("A room with that name already exists", "23505");
+    const updated: RoomRow = {
+      ...existing,
+      name,
+      clinician_member_id:
+        patch.clinicianMemberId !== undefined ? patch.clinicianMemberId : existing.clinician_member_id,
+      status: patch.status ?? existing.status,
+      status_changed_at:
+        patch.status !== undefined && patch.status !== existing.status ? nowIso : existing.status_changed_at,
+      running_late_minutes: patch.runningLateMinutes ?? existing.running_late_minutes,
+      running_late_set_at:
+        patch.runningLateMinutes === undefined
+          ? existing.running_late_set_at
+          : patch.runningLateMinutes > 0
+            ? nowIso
+            : null,
+      current_walk_in_id:
+        patch.currentWalkInId !== undefined ? patch.currentWalkInId : existing.current_walk_in_id,
+      current_appointment_id:
+        patch.currentAppointmentId !== undefined ? patch.currentAppointmentId : existing.current_appointment_id,
+    };
+    this.rooms.set(roomId, updated);
+    return { ...updated };
   }
 
   async listCashReceipts(clinicId: string, limit = 50): Promise<CashReceiptRow[]> {

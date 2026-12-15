@@ -8,6 +8,8 @@ import { formatPaymentLabel } from "@/lib/pms/adapter";
 import { isClinicianRole } from "@/lib/staff/profiles";
 import { formatSastLabel } from "@/lib/timezone";
 import DischargePanel from "./DischargePanel";
+import RoomControl from "./RoomControl";
+import { RoomCards } from "./RoomCards";
 import {
   type AppointmentWithService,
   type Dashboard,
@@ -120,9 +122,14 @@ export default function HomeView({ model }: { model: Dashboard }) {
         return a.priority === "urgent_triage" ? -1 : 1;
       return Date.parse(a.checked_in_at) - Date.parse(b.checked_in_at);
     });
+  // Patients in a room show on that room's card; only unassigned ones need their own card.
+  const roomPatientIds = new Set(
+    model.rooms.flatMap((r) => (r.current_walk_in_id ? [r.current_walk_in_id] : [])),
+  );
   const inConsult = walkIns
     .filter((w) => w.status === "in_consult")
     .sort((a, b) => Date.parse(a.checked_in_at) - Date.parse(b.checked_in_at));
+  const unassignedInConsult = inConsult.filter((w) => !roomPatientIds.has(w.id));
   // A booked patient who has since been checked in as a walk-in is already on the board.
   const activePhones = new Set(
     walkIns
@@ -287,6 +294,7 @@ export default function HomeView({ model }: { model: Dashboard }) {
 
   return (
     <div>
+      {clinician && <RoomControl model={model} />}
       <header>
         <h1 className="editorial-greeting">
           {greeting}
@@ -366,9 +374,14 @@ export default function HomeView({ model }: { model: Dashboard }) {
             <h2>With the doctor</h2>
             <small className="lane-count">{inConsult.length}</small>
           </div>
-          <p className="lane-hint">In consult now. Mark them done when the doctor sends them out.</p>
-          {inConsult.length === 0 && <p className="lane-empty">No one is in consult.</p>}
-          {inConsult.map((w) => walkInCard(w, "consult"))}
+          <p className="lane-hint">
+            One card per room. When a doctor is ready, send the next patient in.
+          </p>
+          {inConsult.length === 0 && model.rooms.length === 0 && (
+            <p className="lane-empty">No one is in consult.</p>
+          )}
+          <RoomCards model={model} />
+          {unassignedInConsult.map((w) => walkInCard(w, "consult"))}
         </section>
 
         <section className="lane" aria-label="Billing and discharge">

@@ -17,6 +17,7 @@ import {
   Textarea,
   Toggle,
 } from "@/components/ui";
+import RoomControl from "./RoomControl";
 import {
   IconCheck,
   IconCopy,
@@ -248,6 +249,9 @@ function ScriptsCertsWorkspace({ model }: { model: Dashboard }) {
 
   return (
     <div>
+      <div className="no-print">
+        <RoomControl model={model} />
+      </div>
       <header className="no-print">
         <p className="eyebrow">Clinician workspace</p>
         <h1 className="editorial-heading">Scripts &amp; Certificates</h1>

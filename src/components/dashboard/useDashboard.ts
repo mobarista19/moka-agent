@@ -24,6 +24,11 @@ import {
   type DashboardTabKey,
   type StaffProfile,
 } from "@/lib/staff/profiles";
+import {
+  BROADCAST_REASONS,
+  type BroadcastReason,
+} from "@/lib/broadcast/messages";
+import { newlyLateRooms, newlyReadyRooms, type SendInTarget } from "@/lib/rooms/rooms";
 import type {
   AppointmentRow,
   AuditEventRow,
@@ -36,6 +41,8 @@ import type {
   PaymentType,
   PatientRow,
   ReceiptPaymentMethod,
+  RoomRow,
+  RoomStatus,
   WalkInPriority,
   WalkInQueueRow,
   WhatsAppMessageRow,
@@ -48,7 +55,29 @@ const SANDBOX_CLINICS = [
 
 type SandboxRole = MemberRole;
 type TabKey = DashboardTabKey;
-type DashboardModal = "walkin" | "patient" | "receipt" | null;
+type DashboardModal = "walkin" | "patient" | "receipt" | "broadcast" | null;
+
+/** Pop-up notifications for reception, driven by room changes. */
+export type RoomToast =
+  | { key: string; kind: "ready"; roomId: string }
+  | { key: string; kind: "late"; roomId: string; minutes: number };
+
+/** What the Message patients dialog opens with (e.g. from the running-late toast). */
+export interface BroadcastPreset {
+  reason: BroadcastReason;
+  doctorId: string | null;
+  delayMinutes: number;
+}
+
+export interface SendBroadcastInput {
+  reason: BroadcastReason;
+  clinicianMemberId: string | null;
+  delayMinutes: number;
+  appointmentIds: string[];
+  shiftTimes: boolean;
+  repliesToInbox: boolean;
+  ownText?: string;
+}
 
 const TAB_KEYS: readonly TabKey[] = [
   "home",
@@ -196,6 +225,12 @@ export default function useDashboard() {
     [],
   );
   const [walkIns, setWalkIns] = useState<WalkInQueueRow[]>([]);
+  const [rooms, setRooms] = useState<RoomRow[]>([]);
+  const [roomToasts, setRoomToasts] = useState<RoomToast[]>([]);
+  /** Room whose "Someone else" picker is open. */
+  const [pickerRoomId, setPickerRoomId] = useState<string | null>(null);
+  const [broadcastPreset, setBroadcastPreset] = useState<BroadcastPreset | null>(null);
+  const prevRoomsRef = useRef<RoomRow[] | null>(null);
   const [patients, setPatients] = useState<PatientItem[]>([]);
   const [receipts, setReceipts] = useState<CashReceiptRow[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventRow[]>([]);
@@ -366,6 +401,37 @@ export default function useDashboard() {
     setError(message);
   }
 
+  /** Stores a new room snapshot and raises toasts for rooms that just turned ready or late. */
+  const applyRooms = useCallback((next: RoomRow[]) => {
+    const prev = prevRoomsRef.current;
+    const ready = newlyReadyRooms(prev, next);
+    const late = newlyLateRooms(prev, next);
+    prevRoomsRef.current = next;
+    setRooms(next);
+    if (ready.length === 0 && late.length === 0) return;
+    setRoomToasts((cur) => {
+      let list = cur;
+      for (const room of ready) {
+        list = [
+          ...list.filter((t) => !(t.kind === "ready" && t.roomId === room.id)),
+          { key: `ready:${room.id}:${room.status_changed_at}`, kind: "ready", roomId: room.id },
+        ];
+      }
+      for (const room of late) {
+        list = [
+          ...list.filter((t) => !(t.kind === "late" && t.roomId === room.id)),
+          {
+            key: `late:${room.id}:${room.running_late_set_at ?? room.running_late_minutes}`,
+            kind: "late",
+            roomId: room.id,
+            minutes: room.running_late_minutes,
+          },
+        ];
+      }
+      return list;
+    });
+  }, []);
+
   const request = useRef(0);
   const loadAll = useCallback(
     async (showSpinner = true) => {
@@ -386,6 +452,7 @@ export default function useDashboard() {
           patientRes,
           staffRes,
           handoffRes,
+          roomsRes,
         ] = await Promise.all([
           fetch("/api/callbacks", { headers: h }),
           fetch("/api/appointments", { headers: h }),
@@ -395,6 +462,7 @@ export default function useDashboard() {
           fetch(patientsUrl, { headers: h }),
           fetch("/api/clinic/staff", { headers: h }),
           fetch("/api/checkout-handoffs", { headers: h }),
+          fetch("/api/rooms", { headers: h }),
         ]);
         if (current !== request.current) return;
         if (!cbRes.ok || !apptRes.ok || !settingsRes.ok) {
@@ -417,7 +485,7 @@ export default function useDashboard() {
           callLogs?: CallLogRow[];
         };
 
-        const [walk, ledger, directory, roster, handoffs] = await Promise.all([
+        const [walk, ledger, directory, roster, handoffs, roomList] = await Promise.all([
           walkRes.ok
             ? (walkRes.json() as Promise<{ walkIns?: WalkInQueueRow[] }>)
             : null,
@@ -435,6 +503,9 @@ export default function useDashboard() {
                 handoffs?: CheckoutHandoffCard[];
               }>)
             : null,
+          roomsRes.ok
+            ? (roomsRes.json() as Promise<{ rooms?: RoomRow[] }>)
+            : null,
         ]);
         if (current !== request.current) return;
         setCallbacks(cbJson.callbacks);
@@ -447,6 +518,7 @@ export default function useDashboard() {
         // Keep the last good roster if the staff endpoint hiccups.
         if (roster?.staff) setStaffProfiles(roster.staff);
         setCheckoutHandoffs(handoffs?.handoffs ?? []);
+        if (roomList?.rooms) applyRooms(roomList.rooms);
 
         setWalkIns(walk?.walkIns ?? []);
         setReceipts(ledger?.receipts ?? []);
@@ -471,12 +543,59 @@ export default function useDashboard() {
         if (current === request.current) setLoading(false);
       }
     },
-    [headers],
+    [headers, applyRooms],
   );
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  // Rooms, the queue and checkouts change from other screens (the doctor's
+  // "Ready" button), so poll them lightly and on focus. A room that flips to
+  // ready between two polls raises the reception pop-up.
+  const roomsLoaded = clinic !== null;
+  useEffect(() => {
+    if (!roomsLoaded) return;
+    let cancelled = false;
+    let controller: AbortController | undefined;
+    async function poll() {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      const epoch = request.current;
+      try {
+        const h = headers();
+        const [roomRes, walkRes, handoffRes] = await Promise.all([
+          fetch("/api/rooms", { headers: h, signal, cache: "no-store" }),
+          fetch("/api/walk-ins", { headers: h, signal, cache: "no-store" }),
+          fetch("/api/checkout-handoffs", { headers: h, signal, cache: "no-store" }),
+        ]);
+        if (cancelled || signal.aborted || epoch !== request.current) return;
+        if (roomRes.ok) {
+          const json = (await roomRes.json()) as { rooms?: RoomRow[] };
+          if (json.rooms && !signal.aborted && epoch === request.current) applyRooms(json.rooms);
+        }
+        if (walkRes.ok) {
+          const json = (await walkRes.json()) as { walkIns?: WalkInQueueRow[] };
+          if (json.walkIns && !signal.aborted && epoch === request.current) setWalkIns(json.walkIns);
+        }
+        if (handoffRes.ok) {
+          const json = (await handoffRes.json()) as { handoffs?: CheckoutHandoffCard[] };
+          if (json.handoffs && !signal.aborted && epoch === request.current) setCheckoutHandoffs(json.handoffs);
+        }
+      } catch {
+        // The next poll or focus recovers.
+      }
+    }
+    const timer = window.setInterval(poll, 8_000);
+    window.addEventListener("focus", poll);
+    return () => {
+      cancelled = true;
+      controller?.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", poll);
+    };
+  }, [roomsLoaded, headers, applyRooms]);
 
   // The simulator only broadcasts the slug. Always read the staff-scoped
   // snapshot on the server. A full loadAll() here would reset unsaved edits.
@@ -587,6 +706,11 @@ export default function useDashboard() {
     setReceipts([]);
     setAppointments([]);
     setWalkIns([]);
+    prevRoomsRef.current = null;
+    setRooms([]);
+    setRoomToasts([]);
+    setPickerRoomId(null);
+    setBroadcastPreset(null);
     setBanner(null);
     setPWhatsapp(false);
     setPPay("cash");
@@ -1106,6 +1230,132 @@ export default function useDashboard() {
     }
   }
 
+  // ---- Rooms -------------------------------------------------------------
+
+  /** PATCHes one room; swaps the returned room in so the board updates at once. */
+  async function patchRoom(
+    roomId: string,
+    body: Record<string, unknown>,
+    failMessage: string,
+  ): Promise<boolean> {
+    const r = await call<{ room: RoomRow }>(
+      `/api/rooms/${encodeURIComponent(roomId)}`,
+      "PATCH",
+      body,
+    );
+    if (r.ok && r.json.room) {
+      const updated = r.json.room;
+      applyRooms(
+        (prevRoomsRef.current ?? []).map((x) => (x.id === updated.id ? updated : x)),
+      );
+      void refresh();
+      return true;
+    }
+    fail(r.json.error ?? failMessage);
+    return false;
+  }
+
+  async function sendRoomIn(roomId: string, target: SendInTarget = {}): Promise<boolean> {
+    setBusyKey(`room-${roomId}`);
+    const ok = await patchRoom(
+      roomId,
+      { action: "send_in", ...target },
+      "Could not send the patient in.",
+    );
+    setBusyKey(null);
+    if (ok) {
+      setPickerRoomId(null);
+      setRoomToasts((cur) => cur.filter((t) => !(t.kind === "ready" && t.roomId === roomId)));
+    }
+    return ok;
+  }
+
+  const setRoomStatus = (roomId: string, status: RoomStatus) =>
+    patchRoom(roomId, { action: "set_status", status }, "Could not update your room.");
+
+  const addRunningLate = (roomId: string, addMinutes: number) =>
+    patchRoom(roomId, { action: "running_late", addMinutes }, "Could not update running late.");
+
+  const clearRunningLate = (roomId: string) =>
+    patchRoom(roomId, { action: "running_late", clear: true }, "Could not clear running late.");
+
+  async function finishRoomConsult(roomId: string): Promise<boolean> {
+    setBusyKey(`room-${roomId}`);
+    const ok = await patchRoom(roomId, { action: "finish" }, "Could not finish the consult.");
+    setBusyKey(null);
+    return ok;
+  }
+
+  async function addRoom(name: string, clinicianMemberId: string | null): Promise<boolean> {
+    const r = await call<{ room: RoomRow }>("/api/rooms", "POST", { name, clinicianMemberId });
+    if (r.ok) {
+      flash(`${name.trim()} added.`);
+      void refresh();
+      return true;
+    }
+    fail(
+      r.status === 403
+        ? "Access denied (403). Only the owner or admin can manage rooms."
+        : (r.json.error ?? "Could not add room."),
+    );
+    return false;
+  }
+
+  async function updateRoomDetails(
+    roomId: string,
+    patch: { name?: string; clinicianMemberId?: string | null },
+  ): Promise<boolean> {
+    const ok = await patchRoom(roomId, patch, "Could not update room.");
+    if (ok) flash("Room updated.");
+    return ok;
+  }
+
+  function dismissRoomToast(key: string) {
+    setRoomToasts((cur) => cur.filter((t) => t.key !== key));
+  }
+
+  // ---- Message patients --------------------------------------------------
+
+  function openBroadcast(preset?: Partial<BroadcastPreset>) {
+    setBroadcastPreset({
+      reason: preset?.reason ?? "running_late",
+      doctorId: preset?.doctorId ?? null,
+      delayMinutes: preset?.delayMinutes ?? 30,
+    });
+    setError(null);
+    setActiveModal("broadcast");
+  }
+
+  async function sendBroadcast(input: SendBroadcastInput): Promise<boolean> {
+    setBusyKey("broadcast");
+    const r = await call<{
+      sentCount: number;
+      failedCount: number;
+      skippedNoWhatsApp: number;
+      shiftedCount: number;
+      shiftFailedCount: number;
+      dryRun: boolean;
+    }>("/api/broadcasts", "POST", input);
+    setBusyKey(null);
+    if (!r.ok) {
+      fail(r.json.error ?? "Could not send the messages.");
+      return false;
+    }
+    const sent = r.json.sentCount ?? 0;
+    const parts = [
+      r.json.dryRun
+        ? `Simulated ${sent} WhatsApp message${sent === 1 ? "" : "s"}. No messages were sent.`
+        : `Sent ${sent} WhatsApp message${sent === 1 ? "" : "s"}.`,
+    ];
+    if (r.json.shiftedCount) parts.push(`${r.json.shiftedCount} appointment time${r.json.shiftedCount === 1 ? "" : "s"} moved.`);
+    if (r.json.shiftFailedCount) parts.push(`${r.json.shiftFailedCount} could not be moved (clash).`);
+    if (r.json.failedCount) parts.push(`${r.json.failedCount} failed.`);
+    setBroadcastPreset(null);
+    flash(parts.join(" "));
+    void refresh();
+    return true;
+  }
+
   // ---- Patients & notes --------------------------------------------------
 
   async function searchPatients(e: React.FormEvent) {
@@ -1358,6 +1608,21 @@ export default function useDashboard() {
     callbacks,
     appointments,
     walkIns,
+    rooms,
+    roomToasts,
+    dismissRoomToast,
+    pickerRoomId,
+    setPickerRoomId,
+    broadcastPreset,
+    openBroadcast,
+    sendBroadcast,
+    sendRoomIn,
+    setRoomStatus,
+    addRunningLate,
+    clearRunningLate,
+    finishRoomConsult,
+    addRoom,
+    updateRoomDetails,
     patients,
     receipts,
     auditEvents,
@@ -1503,6 +1768,7 @@ export type BookFollowUpResult =
   | { ok: true; appointmentId: string; startsAt: string; labelSast: string }
   | { ok: false; error: string; alternatives: Array<{ startsAt: string; labelSast: string }> };
 export {
+  BROADCAST_REASONS,
   SANDBOX_CLINICS,
   PRIORITY_LABELS,
   LANGUAGES,

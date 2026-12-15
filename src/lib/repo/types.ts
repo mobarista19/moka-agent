@@ -33,6 +33,8 @@ import type {
   PaymentType,
   PreferredInvoiceChannel,
   ReceiptPaymentMethod,
+  RoomRow,
+  RoomStatus,
   ServiceTypeRow,
   UrgencyFlag,
   WalkInPriority,
@@ -151,6 +153,27 @@ export interface CreateWalkInInput {
   patientEmail?: string | null;
   priority?: WalkInPriority;
   checkedInByMemberId?: string | null;
+}
+
+export interface CreateRoomInput {
+  name: string;
+  clinicianMemberId?: string | null;
+}
+
+export interface UpdateRoomInput {
+  name?: string;
+  clinicianMemberId?: string | null;
+  status?: RoomStatus;
+  /** 0 clears the running-late badge. */
+  runningLateMinutes?: number;
+  currentWalkInId?: string | null;
+  currentAppointmentId?: string | null;
+}
+
+/** Room and doctor a walk-in is sent in to. */
+export interface WalkInRoomAssignment {
+  roomId: string;
+  clinicianMemberId: string | null;
 }
 
 export interface CreateStaffProfileInput {
@@ -291,6 +314,13 @@ export interface MokaRepository {
     appointmentId: string,
     status: AppointmentStatus,
   ): Promise<AppointmentRow | null>;
+  /** Moves a confirmed booking; throws RepoError 23P01 if the new time overlaps another. */
+  rescheduleAppointment(
+    clinicId: string,
+    appointmentId: string,
+    startsAtIso: string,
+    endsAtIso: string,
+  ): Promise<AppointmentRow | null>;
   markAppointmentReminderSent(
     clinicId: string,
     appointmentId: string,
@@ -314,7 +344,13 @@ export interface MokaRepository {
     clinicId: string,
     walkInId: string,
     status: WalkInStatus,
+    assignment?: WalkInRoomAssignment,
   ): Promise<WalkInQueueRow | null>;
+
+  // Consulting rooms (doctor status, running late, who is in the room)
+  listRooms(clinicId: string): Promise<RoomRow[]>;
+  createRoom(clinicId: string, input: CreateRoomInput): Promise<RoomRow>;
+  updateRoom(clinicId: string, roomId: string, patch: UpdateRoomInput): Promise<RoomRow | null>;
 
   // Cash / private-pay receipts
   listCashReceipts(clinicId: string, limit?: number): Promise<CashReceiptRow[]>;

@@ -14,6 +14,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { getAgentBrain, runAgentTurn } from "@/lib/agent";
+import { handleBroadcastReply } from "@/lib/broadcast/handle-reply";
 import { getWebhookRepository } from "@/lib/repo";
 import type { DeliveryStatus } from "@/lib/supabase/types";
 import {
@@ -163,7 +164,20 @@ export async function POST(request: NextRequest) {
 
           void markReadWithTyping(clinic, msg.id);
 
-          const turn = bodyText.trim()
+          // A bare "1" / "2" after a "Message patients" broadcast is answered here.
+          const broadcast = bodyText.trim()
+            ? await handleBroadcastReply({
+                repo,
+                clinic,
+                peerPhoneE164: peerPhone,
+                text: bodyText,
+                messageId: msg.id,
+                now: new Date(),
+              })
+            : null;
+          const turn = broadcast
+            ? null
+            : bodyText.trim()
             ? await runAgentTurn({
                 repo,
                 clinic,
@@ -175,7 +189,7 @@ export async function POST(request: NextRequest) {
                 brain,
               })
             : null;
-          const replyText = turn?.replyText ?? NON_TEXT_REPLY;
+          const replyText = broadcast?.replyText ?? turn?.replyText ?? NON_TEXT_REPLY;
 
           const sent = await sendWhatsAppSessionText({
             clinic,
@@ -185,7 +199,7 @@ export async function POST(request: NextRequest) {
           });
           await repo.recordWhatsAppMessage({
             clinicId: clinic.id,
-            callbackRequestId: turn?.callbackId ?? null,
+            callbackRequestId: broadcast?.callbackId ?? turn?.callbackId ?? null,
             metaMessageId: sent.metaMessageId,
             direction: "outbound",
             peerPhoneE164: peerPhone,
@@ -194,12 +208,12 @@ export async function POST(request: NextRequest) {
             detectedLanguage: turn?.language ?? lang.language,
           });
 
-          const kind = turn?.outcome ?? "non_text";
+          const kind = broadcast?.outcome ?? turn?.outcome ?? "non_text";
           await repo.recordAuditEvent({
             clinicId: clinic.id,
             eventType: `whatsapp.agent.${kind}`,
-            entityType: turn?.callbackId ? "callback_request" : turn?.appointmentId ? "appointment" : "whatsapp_message",
-            entityId: turn?.callbackId ?? turn?.appointmentId ?? null,
+            entityType: broadcast?.callbackId || turn?.callbackId ? "callback_request" : turn?.appointmentId ? "appointment" : "whatsapp_message",
+            entityId: broadcast?.callbackId ?? turn?.callbackId ?? turn?.appointmentId ?? null,
             metadata: {
               language: turn?.language ?? lang.language,
               code_switching: turn?.codeSwitching ?? lang.codeSwitching,
@@ -218,7 +232,7 @@ export async function POST(request: NextRequest) {
             kind,
             language: turn?.language ?? lang.language,
             replyText,
-            callbackId: turn?.callbackId,
+            callbackId: broadcast?.callbackId ?? turn?.callbackId,
             appointmentId: turn?.appointmentId,
             replySent: sent.status !== "failed",
             dryRun: sent.dryRun,
