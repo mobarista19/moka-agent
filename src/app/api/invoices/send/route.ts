@@ -20,6 +20,7 @@ import { sendNeutralWhatsAppTemplate } from "@/lib/whatsapp-client";
 
 interface SendInvoiceBody {
   patientName?: string;
+  patientId?: string | null;
   patientPhoneE164?: string | null;
   patientEmail?: string | null;
   invoiceNumber?: string;
@@ -76,6 +77,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // The patient's saved email is the recipient; an email typed in the request
+    // is only a fallback for patients with none on file.
+    let patientEmail: string | null = null;
+    if (channel === "email") {
+      const patients = await repo.listPatients(staff.clinicId);
+      const patientId = typeof body.patientId === "string" ? body.patientId : null;
+      const saved = (
+        (patientId ? patients.find((p) => p.id === patientId) : undefined) ??
+        (patientPhone ? patients.find((p) => p.phone_e164 === patientPhone) : undefined)
+      )?.email?.trim();
+      const typed = typeof body.patientEmail === "string" ? body.patientEmail.trim() : "";
+      patientEmail = saved || typed || null;
+    }
+
     const now = new Date();
     const nowIso = now.toISOString();
     const invoiceNumber =
@@ -89,7 +104,7 @@ export async function POST(request: NextRequest) {
       invoiceNumber,
       patientName,
       patientPhoneE164: patientPhone || null,
-      patientEmail: typeof body.patientEmail === "string" ? body.patientEmail : null,
+      patientEmail,
       description,
       amountZar: roundedAmount,
       paymentMethod: body.paymentMethod ?? null,

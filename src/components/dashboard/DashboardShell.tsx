@@ -219,6 +219,8 @@ function GlobalModals({ model }: { model: Dashboard }) {
     setWiName,
     wiPhone,
     setWiPhone,
+    wiEmail,
+    setWiEmail,
     wiPay,
     setWiPay,
     wiScheme,
@@ -298,14 +300,27 @@ function GlobalModals({ model }: { model: Dashboard }) {
             />
           </div>
           <div>
-            <label htmlFor="wi-phone">Phone (international format)</label>
+            <label htmlFor="wi-phone">Cellphone</label>
             <Input
               id="wi-phone"
               required
               type="tel"
+              inputMode="tel"
+              autoComplete="tel"
               value={wiPhone}
               onChange={(e) => setWiPhone(e.target.value)}
-              placeholder="+27821234567"
+              placeholder="082 123 4567"
+            />
+          </div>
+          <div>
+            <label htmlFor="wi-email">Email, for invoices (optional)</label>
+            <Input
+              id="wi-email"
+              type="email"
+              autoComplete="email"
+              value={wiEmail}
+              onChange={(e) => setWiEmail(e.target.value)}
+              placeholder="name@example.com"
             />
           </div>
           <PaymentPicker

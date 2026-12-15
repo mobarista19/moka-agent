@@ -27,8 +27,11 @@ import type {
   MessageCategory,
   MemberRole,
   MessageDirection,
+  PatientIdType,
   PatientRow,
+  PatientSexValue,
   PaymentType,
+  PreferredInvoiceChannel,
   ReceiptPaymentMethod,
   ServiceTypeRow,
   UrgencyFlag,
@@ -106,6 +109,32 @@ export interface UpsertPatientInput {
   preferredPharmacyName?: string | null;
   preferredPharmacyEmail?: string | null;
   preferredPharmacyPhone?: string | null;
+  email?: string | null;
+}
+
+/**
+ * Partial patient-details update (PATCH). undefined keeps the stored value,
+ * null clears it. Values are validated by the route before they get here.
+ */
+export interface UpdatePatientDetailsInput {
+  fullName?: string;
+  phoneE164?: string;
+  email?: string | null;
+  preferredLanguage?: string;
+  preferredInvoiceChannel?: PreferredInvoiceChannel;
+  idType?: PatientIdType | null;
+  idNumber?: string | null;
+  passportCountry?: string | null;
+  dateOfBirth?: string | null;
+  sex?: PatientSexValue | null;
+  addressLine?: string | null;
+  city?: string | null;
+  postalCode?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhoneE164?: string | null;
+  emergencyContactRelationship?: string | null;
+  paymentType?: PaymentType;
+  medicalAidScheme?: string | null;
 }
 
 export interface PatientWithGuardians extends PatientRow {
@@ -118,6 +147,8 @@ export interface CreateWalkInInput {
   patientPhoneE164: string;
   paymentType?: PaymentType;
   medicalAidScheme?: string | null;
+  /** Optional. When given, the patient is created or linked by phone and gets this email. */
+  patientEmail?: string | null;
   priority?: WalkInPriority;
   checkedInByMemberId?: string | null;
 }
@@ -269,6 +300,12 @@ export interface MokaRepository {
   // Paperless patient profiles & dependants/guardians
   listPatients(clinicId: string, query?: string): Promise<PatientWithGuardians[]>;
   upsertPatient(input: UpsertPatientInput): Promise<PatientWithGuardians>;
+  /** Returns null when the patient is not in this clinic. Throws RepoError 23505 on a duplicate phone or ID number. */
+  updatePatientDetails(
+    clinicId: string,
+    patientId: string,
+    patch: UpdatePatientDetailsInput,
+  ): Promise<PatientWithGuardians | null>;
 
   // Walk-in queue
   listWalkIns(clinicId: string): Promise<WalkInQueueRow[]>;

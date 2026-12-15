@@ -2,7 +2,8 @@
  * Hand-written types for the Phase 1 schema (supabase/migrations/0001).
  * Once a real Supabase project exists, replace with generated types:
  *   npx supabase gen types typescript --project-id <ref> > src/lib/supabase/types.ts
- * Admin-only data: there are deliberately no clinical-note, SA ID or medical-aid columns.
+ * Admin-only data: there are deliberately no clinical-note or medical-aid member-number columns.
+ * Patient identity details (SA ID / passport, 0006) are personal information and are never audited.
  */
 
 export type Specialty = "dental" | "gp" | "vet" | "physio";
@@ -27,6 +28,9 @@ export type MessageDirection = "outbound" | "inbound";
 export type MessageCategory = "utility" | "service";
 export type DeliveryStatus = "queued" | "sent" | "delivered" | "read" | "failed";
 export type PaymentType = "cash" | "medical_aid" | "unknown";
+export type PatientIdType = "sa_id" | "passport";
+export type PatientSexValue = "female" | "male" | "other";
+export type PreferredInvoiceChannel = "whatsapp" | "email" | "both";
 export type WalkInPriority = "standard" | "priority_child_elderly" | "urgent_triage";
 export type WalkInStatus = "waiting" | "in_consult" | "done" | "left";
 export type ReceiptPaymentMethod = "cash" | "card" | "eft" | "snapscan";
@@ -97,6 +101,20 @@ export type PatientRow = {
   preferred_pharmacy_name?: string | null;
   preferred_pharmacy_email?: string | null;
   preferred_pharmacy_phone?: string | null;
+  // Patient details (migration 0006). Optional so older rows/fixtures stay valid.
+  email?: string | null;
+  id_type?: PatientIdType | null;
+  id_number?: string | null;
+  passport_country?: string | null;
+  date_of_birth?: string | null;
+  sex?: PatientSexValue | null;
+  address_line?: string | null;
+  city?: string | null;
+  postal_code?: string | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_phone_e164?: string | null;
+  emergency_contact_relationship?: string | null;
+  preferred_invoice_channel?: PreferredInvoiceChannel;
   created_at: string;
   updated_at: string;
 };

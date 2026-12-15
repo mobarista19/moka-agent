@@ -10,10 +10,12 @@
  *   - Verified webhooks pass `createServiceRoleClient(proof)` -> signature checked first.
  */
 
+import { patientDetailsColumns } from "./patient-details";
 import { randomUUID } from "node:crypto";
 import { isDuplicateError, isOverlapError } from "../booking";
 import {
   buildCheckoutHandoffCard,
+  withPatientEmail,
   withFollowUpBooking,
   type CheckoutFollowUpBooking,
   type CheckoutHandoffCard,
@@ -61,6 +63,7 @@ import {
   type UpdateClinicSettingsInput,
   type UpdateStaffProfileInput,
   type UpsertCallLogInput,
+  type UpdatePatientDetailsInput,
   type UpsertPatientInput,
 } from "./types";
 
@@ -323,6 +326,8 @@ export class SupabaseRepository implements MokaRepository {
           admin_notes: input.adminNotes ?? null,
           whatsapp_opt_in: input.whatsappOptIn ?? false,
           whatsapp_opt_in_at: input.whatsappOptIn ? nowIso : null,
+          // Only sent when provided so an upsert never wipes a saved email.
+          ...(input.email !== undefined ? { email: input.email?.trim() || null } : {}),
         },
         { onConflict: "clinic_id,phone_e164" },
       )
@@ -351,6 +356,31 @@ export class SupabaseRepository implements MokaRepository {
     return { ...patient!, guardians: guardians ?? [] };
   }
 
+  async updatePatientDetails(
+    clinicId: string,
+    patientId: string,
+    patch: UpdatePatientDetailsInput,
+  ): Promise<PatientWithGuardians | null> {
+    const columns = patientDetailsColumns(patch);
+    const { data: patient, error } = await this.client
+      .from("patients")
+      .update(columns)
+      .eq("clinic_id", clinicId)
+      .eq("id", patientId)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error);
+    if (!patient) return null;
+
+    const { data: guardians, error: gErr } = await this.client
+      .from("guardians")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("patient_id", patientId);
+    throwIfError(gErr);
+    return { ...patient, guardians: guardians ?? [] };
+  }
+
   async listWalkIns(clinicId: string): Promise<WalkInQueueRow[]> {
     const { data, error } = await this.client
       .from("walk_in_queue")
@@ -362,10 +392,43 @@ export class SupabaseRepository implements MokaRepository {
   }
 
   async createWalkIn(input: CreateWalkInInput): Promise<WalkInQueueRow> {
+    // An email given at check-in is saved on the patient (created by phone if new).
+    let patientId: string | null = null;
+    const email = input.patientEmail?.trim();
+    if (email) {
+      const { data: existing, error: findErr } = await this.client
+        .from("patients")
+        .select("id")
+        .eq("clinic_id", input.clinicId)
+        .eq("phone_e164", input.patientPhoneE164)
+        .maybeSingle();
+      throwIfError(findErr);
+      if (existing) {
+        const { error: updErr } = await this.client.from("patients").update({ email }).eq("id", existing.id);
+        throwIfError(updErr);
+        patientId = existing.id;
+      } else {
+        const { data: created, error: insErr } = await this.client
+          .from("patients")
+          .insert({
+            clinic_id: input.clinicId,
+            full_name: input.patientName,
+            phone_e164: input.patientPhoneE164,
+            payment_type: input.paymentType ?? "unknown",
+            medical_aid_scheme: input.medicalAidScheme ?? null,
+            email,
+          })
+          .select("id")
+          .single();
+        throwIfError(insErr);
+        patientId = created!.id;
+      }
+    }
     const { data, error } = await this.client
       .from("walk_in_queue")
       .insert({
         clinic_id: input.clinicId,
+        patient_id: patientId,
         patient_name: input.patientName,
         patient_phone_e164: input.patientPhoneE164,
         payment_type: input.paymentType ?? "unknown",
@@ -853,9 +916,20 @@ export class SupabaseRepository implements MokaRepository {
     return data ? memberToStaffProfile(data) : null;
   }
 
+  private async patientEmails(clinicId: string) {
+    const { data, error } = await this.client
+      .from("patients")
+      .select("id, phone_e164, email")
+      .eq("clinic_id", clinicId);
+    throwIfError(error);
+    return data ?? [];
+  }
+
   async listCheckoutHandoffs(clinicId: string): Promise<CheckoutHandoffCard[]> {
+    const patients = await this.patientEmails(clinicId);
     return [...handoffStore().values()]
       .filter((h) => h.clinicId === clinicId)
+      .map((h) => withPatientEmail(h, patients))
       .sort((a, b) => {
         if (a.status !== b.status) return a.status === "ready" ? -1 : 1;
         return Date.parse(b.createdAt) - Date.parse(a.createdAt);
@@ -868,7 +942,7 @@ export class SupabaseRepository implements MokaRepository {
     }
     const card = buildCheckoutHandoffCard(randomUUID(), clinicId, input, new Date().toISOString());
     handoffStore().set(card.id, card);
-    return card;
+    return withPatientEmail(card, await this.patientEmails(clinicId));
   }
 
   async recordCheckoutFollowUp(

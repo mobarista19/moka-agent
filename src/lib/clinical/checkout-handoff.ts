@@ -28,6 +28,8 @@ export interface CheckoutHandoffCard {
   patientId?: string | null;
   patientName: string;
   patientPhoneE164: string;
+  /** Saved email of the linked patient; null when unknown. Enables emailing the invoice. */
+  patientEmail: string | null;
   paymentType: PaymentType;
   medicalAidScheme: string | null;
   clinicianMemberId: string | null;
@@ -65,6 +67,7 @@ export interface CreateCheckoutHandoffInput {
   patientId?: string | null;
   patientName: string;
   patientPhoneE164: string;
+  patientEmail?: string | null;
   paymentType?: PaymentType;
   medicalAidScheme?: string | null;
   clinicianMemberId?: string | null;
@@ -109,6 +112,7 @@ export function buildCheckoutHandoffCard(
     patientId: input.patientId ?? null,
     patientName: input.patientName,
     patientPhoneE164: input.patientPhoneE164,
+    patientEmail: input.patientEmail ?? null,
     paymentType: input.paymentType ?? "unknown",
     medicalAidScheme: input.medicalAidScheme ?? null,
     clinicianMemberId: input.clinicianMemberId ?? null,
@@ -151,4 +155,18 @@ export function withFollowUpBooking(
     followUpStartsAt: booking.startsAt,
     followUpBookedByMemberId: booking.bookedByMemberId,
   };
+}
+
+/**
+ * Fills `patientEmail` from the linked patient (by id, else by phone) so cards
+ * always show the email currently saved on the patient record.
+ */
+export function withPatientEmail(
+  card: CheckoutHandoffCard,
+  patients: ReadonlyArray<{ id: string; phone_e164: string; email?: string | null }>,
+): CheckoutHandoffCard {
+  const patient =
+    (card.patientId ? patients.find((p) => p.id === card.patientId) : undefined) ??
+    patients.find((p) => p.phone_e164 === card.patientPhoneE164);
+  return { ...card, patientEmail: patient?.email ?? card.patientEmail ?? null };
 }
