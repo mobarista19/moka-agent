@@ -209,7 +209,7 @@ export async function voiceTurn(ctx: VoiceContext): Promise<VoiceReply> {
 
   const services = (await repo.listServiceTypes(clinic.id, true)).filter(v => v.is_active && v.is_bookable_online && v.clinic_id === clinic.id);
   if (!ctx.isActive()) return { reply: "Call interrupted." };
-  const facts = buildPracticeFacts(clinic, services);
+  const facts = buildPracticeFacts(clinic, services, await repo.listClinicDocuments(clinic.id));
   const change = preference(text, now);
   const answer = change.day && /\b(open|hours|close|closed|closing)\b/i.test(text)
     ? `For ${labelPreference({ day: change.day })}, the practice is ${calendar.hoursLabel(change.day)}.`

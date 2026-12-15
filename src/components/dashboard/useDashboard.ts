@@ -1605,6 +1605,7 @@ export default function useDashboard() {
     staffProfiles,
     activeStaffId,
     activeStaff,
+    callApi: call,
     switchStaffProfile,
     addStaffMember,
     toggleStaffMember,

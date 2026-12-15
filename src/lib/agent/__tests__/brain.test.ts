@@ -21,6 +21,7 @@ const FACTS: PracticeFacts = {
   services: ["GP Consultation"],
   bookingPath: "/book/test",
   consultFeeZar: 520,
+  policies: [],
 };
 
 const OFFERED = ["Tue 2 Mar, 08:00", "Wed 3 Mar, 14:30"];

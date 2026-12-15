@@ -11,6 +11,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkLookupLimits, LOOKUP_RATE_LIMITED } from "@/lib/checkin/guard";
 import { GENERIC_LOOKUP_ERROR, findVerifiedPatient, summariseForReturning } from "@/lib/checkin/service";
+import { formForMode } from "@/lib/checkin/form";
+import { loadCheckInForms } from "@/lib/checkin/forms-service";
 import { normaliseLookupId } from "@/lib/checkin/validate";
 import { getSystemRepository } from "@/lib/repo";
 
@@ -33,6 +35,7 @@ export async function POST(request: NextRequest) {
   const patient = await findVerifiedPatient(repo, clinic.id, body.idNumber, body.phoneLast4);
   if (!patient) return NextResponse.json({ error: GENERIC_LOOKUP_ERROR }, { status: 404 });
 
-  const summary = await summariseForReturning(repo, clinic.id, patient);
+  const form = formForMode(await loadCheckInForms(repo, clinic.id), "returning");
+  const summary = await summariseForReturning(repo, clinic.id, patient, form);
   return NextResponse.json({ patient: summary });
 }

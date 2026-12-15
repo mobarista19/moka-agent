@@ -3,7 +3,19 @@ import { useMemo, useState } from "react";
 import { BrailleSpinner, Button, Input, Select, SegmentedControl } from "@/components/ui";
 import { ThemeToggle } from "@/components/shell";
 import { CHECKIN_LANGUAGES, PASSPORT_COUNTRIES } from "@/lib/checkin/content";
+import { consentField } from "@/lib/checkin/documents";
+import {
+  documentOf,
+  formForMode,
+  mokaEnabled,
+  practiceSteps,
+  type CheckInForms,
+  type PublishedForm,
+} from "@/lib/checkin/form";
+import type { MokaBlockId } from "@/lib/checkin/blocks";
+import { validateBlockAnswers, type RuleContext } from "@/lib/checkin/questions";
 import { ageFromDateOfBirth, normaliseSaPhone, parseSaId } from "@/lib/identity/sa-id";
+import BlockQuestions, { type BlockValues } from "./BlockQuestions";
 import ConsentBlock from "./ConsentBlock";
 import {
   EMPTY_HEALTH,
@@ -15,7 +27,29 @@ import {
 } from "./fields";
 import SignaturePad from "./SignaturePad";
 
-type Screen = "welcome" | "lookup" | "review" | "who" | "contact" | "guardians" | "pay" | "health" | "sign" | "done";
+type Screen =
+  | "welcome"
+  | "lookup"
+  | "review"
+  | "who"
+  | "contact"
+  | "emergency"
+  | "guardians"
+  | "pay"
+  | "health"
+  | "sign"
+  | "done"
+  | `practice:${string}`;
+
+const MOKA_SCREEN: Record<MokaBlockId, Screen> = {
+  identity: "who",
+  contact: "contact",
+  emergency: "emergency",
+  guardians: "guardians",
+  medical_aid: "pay",
+  health: "health",
+  privacy: "sign",
+};
 type Mode = "first" | "child" | "returning";
 
 interface GuardianForm {
@@ -31,6 +65,7 @@ interface Summary {
   isMinor: boolean;
   consentExpired: boolean;
   rows: Array<{ key: "phone" | "email" | "address" | "payment"; label: string; masked: string | null }>;
+  ruleContext?: { paymentType: "cash" | "medical_aid" | null; sex: string | null };
 }
 
 interface Done {
@@ -47,10 +82,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const FIELD_SCREEN: Record<string, Screen> = {
   idType: "who", idNumber: "who", passportCountry: "who", dateOfBirth: "who", sex: "who", firstNames: "who", surname: "who",
   phone: "contact", email: "contact", addressLine: "contact", city: "contact", postalCode: "contact",
-  emergencyName: "contact", emergencyPhone: "contact", emergencyRelationship: "contact",
+  emergencyName: "emergency", emergencyPhone: "emergency", emergencyRelationship: "emergency",
   guardians: "guardians", guardianName: "guardians", guardianPhone: "guardians", guardianRelationship: "guardians", guardianIdNumber: "guardians",
   payment: "pay", scheme: "pay", memberNumber: "pay", dependantCode: "pay", mainMember: "pay", mainMemberName: "pay", mainMemberIdNumber: "pay",
-  treatment: "sign", privacy: "sign", account: "sign", signature: "sign",
+  signature: "sign",
 };
 
 const newGuardian = (relationship: GuardianForm["relationship"], signs = false): GuardianForm => ({
@@ -63,7 +98,19 @@ function ordinal(n: number): string {
   return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`;
 }
 
-export default function CheckInFlow({ slug, clinicName }: { slug: string; clinicName: string }) {
+export default function CheckInFlow({
+  slug,
+  clinicName,
+  forms,
+  preview = false,
+}: {
+  slug: string;
+  clinicName: string;
+  /** The clinic's published forms (the standard GP form when it has not published one). */
+  forms: CheckInForms;
+  /** The form editor's phone preview: nothing is sent anywhere. */
+  preview?: boolean;
+}) {
   const [screen, setScreen] = useState<Screen>("welcome");
   const [trail, setTrail] = useState<Screen[]>([]);
   const [mode, setMode] = useState<Mode>("first");
@@ -95,7 +142,8 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
   const [payment, setPayment] = useState<PaymentState>(EMPTY_PAYMENT);
   const [health, setHealth] = useState<HealthState>(EMPTY_HEALTH);
   const [reason, setReason] = useState("");
-  const [consents, setConsents] = useState({ treatment: false, privacy: false, account: false, reminders: false });
+  const [consents, setConsents] = useState<Record<string, boolean>>({});
+  const [blockAnswers, setBlockAnswers] = useState<Record<string, BlockValues>>({});
   const [signature, setSignature] = useState("");
 
   // ---- returning
@@ -109,6 +157,7 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
   const [rPayment, setRPayment] = useState<PaymentState>(EMPTY_PAYMENT);
   const [rHealth, setRHealth] = useState<HealthState>(EMPTY_HEALTH);
   const [signerName, setSignerName] = useState("");
+  const [rAnswers, setRAnswers] = useState<Record<string, BlockValues>>({});
 
   // ---- derived from the ID
   const sa = useMemo(() => (idType === "sa_id" ? parseSaId(idNumber) : null), [idType, idNumber]);
@@ -121,9 +170,27 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
   const derivedSex = idType === "sa_id" ? sa?.sex : sex || undefined;
   const isMinor = mode === "child" || (age !== null && age < 18);
   const askPregnancy = derivedSex === "female" && age !== null && age >= 12 && age <= 55;
-  const steps: Screen[] = ["who", "contact", ...(isMinor ? (["guardians"] as Screen[]) : []), "pay", "health", "sign"];
-  const stepNo = screen === "done" ? 6 : screen === "guardians" ? 2 : Math.max(1, ["who", "contact", "pay", "health", "sign"].indexOf(screen) + 1);
+  const form: PublishedForm = formForMode(forms, mode);
+  const steps: Screen[] = form.steps
+    .filter((st) => !(st.kind === "moka" && st.id === "guardians" && !isMinor))
+    .map((st) => (st.kind === "moka" ? MOKA_SCREEN[st.id] : (`practice:${st.block.id}` as Screen)));
+  const totalSteps = steps.length;
+  const stepNo = screen === "done" ? totalSteps : Math.max(1, steps.indexOf(screen) + 1);
   const inFlow = !["welcome", "lookup", "review"].includes(screen);
+  const ruleCtx: RuleContext = {
+    isMinor,
+    paymentType: mokaEnabled(form, "medical_aid") ? payment.type : null,
+    sex: derivedSex ?? null,
+  };
+  const practiceById = new Map(practiceSteps(form).map((st) => [st.block.id, st.block]));
+  const questionScreen = new Map<string, Screen>();
+  for (const st of practiceSteps(form)) for (const q of st.block.questions) questionScreen.set(`q:${q.id}`, `practice:${st.block.id}` as Screen);
+  const signDocs = form.sign
+    .map((e) => ({ entry: e, doc: documentOf(form, e.key) }))
+    .filter((x): x is { entry: (typeof form.sign)[number]; doc: NonNullable<ReturnType<typeof documentOf>> } => Boolean(x.doc));
+  const returningForm = forms.returning;
+  const returningBlocks = practiceSteps(returningForm).map((st) => st.block);
+  const returningWantsSignature = returningBlocks.some((b) => b.questions.some((q) => q.type === "agree_document"));
 
   function go(next: Screen) {
     setError(null);
@@ -164,9 +231,18 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
       if (!normaliseSaPhone(phone)) return "Enter a valid cellphone number, e.g. 082 123 4567.";
       if (email.trim() && !EMAIL_RE.test(email.trim())) return "That email address looks wrong.";
       if (!addressLine.trim() || !city.trim()) return "Enter the home address and city.";
+    }
+    if (s === "emergency") {
       if (!isMinor || emName.trim() || emPhone.trim() || emRel.trim()) {
         if (!emName.trim() || !emRel.trim()) return "Enter an emergency contact's name and how they are related to you.";
         if (!normaliseSaPhone(emPhone)) return "Enter a valid cellphone number for the emergency contact.";
+      }
+    }
+    if (s.startsWith("practice:")) {
+      const block = practiceById.get(s.slice("practice:".length));
+      if (block) {
+        const r = validateBlockAnswers([block], { [block.id]: blockAnswers[block.id] ?? {} }, ruleCtx);
+        if (!r.ok) return r.error;
       }
     }
     if (s === "guardians") {
@@ -196,6 +272,33 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
 
   // ---- network
   async function post(path: string, body: Record<string, unknown>) {
+    if (preview) {
+      // The editor's preview never sends anything.
+      if (path.endsWith("/lookup")) {
+        return {
+          ok: true,
+          status: 200,
+          json: {
+            patient: {
+              firstName: "Sam",
+              isMinor: false,
+              consentExpired: false,
+              rows: [
+                { key: "phone", label: "Cellphone", masked: "*** *** 4567" },
+                { key: "email", label: "Email", masked: "s***@example.co.za" },
+                { key: "address", label: "Address", masked: "*** Johannesburg" },
+                ...(mokaEnabled(forms.returning, "medical_aid") ? [{ key: "payment", label: "How you pay", masked: "Cash / card" }] : []),
+              ],
+            },
+          } as Record<string, unknown>,
+        };
+      }
+      return {
+        ok: true,
+        status: 201,
+        json: { firstName: firstNames.trim() || "Sam", position: 1, estimatedWaitMinutes: 0, urgent: false, emailCopyRequested: false, deskFollowUp: false } as Record<string, unknown>,
+      };
+    }
     try {
       const res = await fetch(path, {
         method: "POST",
@@ -223,7 +326,9 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
   async function submitFirst() {
     const problem = validateStep("sign");
     if (problem) return setError(problem);
-    if (!consents.treatment || !consents.privacy || !consents.account) return setError("Please agree to the three required documents.");
+    if (signDocs.some(({ entry, doc }) => doc.requiresSignature && entry.required && !consents[consentField(doc.key)])) {
+      return setError("Please agree to the required documents.");
+    }
     if (!signature) return setError("Please sign in the box.");
     setBusy(true);
     setError(null);
@@ -244,12 +349,13 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
       city,
       postalCode,
       emergencyContact: { name: emName, phone: emPhone, relationship: emRel },
-      guardians: isMinor ? guardians.filter((g) => g.name.trim() || g.phone.trim()) : undefined,
-      payment,
-      health: healthBody(health),
-      reason,
+      guardians: isMinor && mokaEnabled(form, "guardians") ? guardians.filter((g) => g.name.trim() || g.phone.trim()) : undefined,
+      payment: mokaEnabled(form, "medical_aid") ? payment : undefined,
+      health: mokaEnabled(form, "health") ? healthBody(health) : undefined,
+      reason: mokaEnabled(form, "health") ? reason : undefined,
       consents,
       signature,
+      blocks: blockAnswers,
     });
     setBusy(false);
     if (r.ok) {
@@ -259,7 +365,8 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
       return;
     }
     setError((r.json.error as string) ?? "We could not check you in. Please ask at the desk.");
-    const target = FIELD_SCREEN[r.json.field as string];
+    const field = r.json.field as string;
+    const target = FIELD_SCREEN[field] ?? questionScreen.get(field);
     if (target && target !== "sign") {
       setScreen(target);
     }
@@ -279,6 +386,13 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
 
   async function submitReturning() {
     if (!summary) return;
+    const returningCtx: RuleContext = {
+      isMinor: summary.isMinor,
+      paymentType: summary.ruleContext?.paymentType ?? null,
+      sex: summary.ruleContext?.sex ?? null,
+    };
+    const check = validateBlockAnswers(returningBlocks, rAnswers, returningCtx);
+    if (!check.ok) return setError(check.error);
     setBusy(true);
     setError(null);
     const updates: Record<string, unknown> = {};
@@ -286,7 +400,7 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
     if (editing.email) updates.email = rEmail;
     if (editing.address) Object.assign(updates, rAddress);
     if (editing.payment) updates.payment = rPayment;
-    if (editing.health) updates.health = healthBody(rHealth);
+    if (editing.health && mokaEnabled(returningForm, "health")) updates.health = healthBody(rHealth);
     const r = await post("/api/checkin", {
       mode: "returning",
       idNumber: lookupId,
@@ -294,8 +408,9 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
       updates,
       reason,
       consents: summary.consentExpired ? { privacy: consents.privacy } : undefined,
-      signature: summary.consentExpired ? signature : undefined,
+      signature: summary.consentExpired || returningWantsSignature ? signature : undefined,
       signerName: summary.isMinor ? signerName : undefined,
+      blocks: rAnswers,
     });
     setBusy(false);
     if (r.ok) {
@@ -325,8 +440,8 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
         )}
       </div>
       <div className="ci-head-right">
-        {inFlow && <span className="ci-step">Step {stepNo} of 6</span>}
-        <ThemeToggle compact />
+        {inFlow && <span className="ci-step">Step {stepNo} of {totalSteps}</span>}
+        {!preview && <ThemeToggle compact />}
       </div>
     </header>
   );
@@ -350,7 +465,7 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
       {header}
       {inFlow && screen !== "done" && (
         <div className="ci-progress" aria-hidden="true">
-          <span style={{ width: `${(stepNo / 6) * 100}%` }} />
+          <span style={{ width: `${(stepNo / totalSteps) * 100}%` }} />
         </div>
       )}
 
@@ -523,7 +638,17 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
                 <Input id="ci-code" inputMode="numeric" autoComplete="postal-code" maxLength={10} value={postalCode} onChange={(e) => setPostalCode(e.target.value)} />
               </div>
             </div>
-            <h2>Emergency contact{isMinor && <small> (optional for children)</small>}</h2>
+          </div>
+          {errorBox}
+          {nav("Next", next)}
+        </section>
+      )}
+
+      {screen === "emergency" && (
+        <section className="ci-card">
+          <h1>Emergency contact</h1>
+          {isMinor && <p className="ci-sub">Optional for children.</p>}
+          <div className="ci-stack">
             <div>
               <label htmlFor="ci-em-name">Name</label>
               <Input id="ci-em-name" value={emName} onChange={(e) => setEmName(e.target.value)} />
@@ -618,16 +743,43 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
         </section>
       )}
 
+      {screen.startsWith("practice:") && practiceById.get(screen.slice("practice:".length)) && (() => {
+        const block = practiceById.get(screen.slice("practice:".length))!;
+        return (
+          <section className="ci-card">
+            <h1>{block.title}</h1>
+            {block.description && <p className="ci-sub">{block.description}</p>}
+            <BlockQuestions
+              idPrefix={`ci-p-${block.id}`}
+              questions={block.questions}
+              values={blockAnswers[block.id] ?? {}}
+              ctx={ruleCtx}
+              documents={form.documents}
+              onChange={(qid, v) =>
+                setBlockAnswers((cur) => ({ ...cur, [block.id]: { ...(cur[block.id] ?? {}), [qid]: v } }))
+              }
+            />
+            {errorBox}
+            {nav("Next", next)}
+          </section>
+        );
+      })()}
+
       {screen === "sign" && (
         <section className="ci-card">
           <h1>Read and sign</h1>
-          <ConsentBlock docKey="treatment_consent" checked={consents.treatment} onChange={(v) => setConsents({ ...consents, treatment: v })} />
-          <ConsentBlock docKey="privacy_popia" checked={consents.privacy} onChange={(v) => setConsents({ ...consents, privacy: v })} />
-          <ConsentBlock docKey="account_responsibility" checked={consents.account} onChange={(v) => setConsents({ ...consents, account: v })} />
-          <ConsentBlock docKey="reminders_optin" checked={consents.reminders} onChange={(v) => setConsents({ ...consents, reminders: v })} />
+          {signDocs.map(({ entry, doc }) => (
+            <ConsentBlock
+              key={doc.key}
+              doc={doc}
+              required={entry.required}
+              checked={consents[consentField(doc.key)] === true}
+              onChange={(v) => setConsents({ ...consents, [consentField(doc.key)]: v })}
+            />
+          ))}
           <h2>Sign with your finger</h2>
           <p className="ci-sub">
-            {isMinor ? (guardians.find((g) => g.signsToday)?.name || "Parent or guardian") : `${firstNames} ${surname}`.trim()}
+            {isMinor && mokaEnabled(form, "guardians") ? (guardians.find((g) => g.signsToday)?.name || "Parent or guardian") : `${firstNames} ${surname}`.trim()}
           </p>
           <SignaturePad label="Signature" onChange={setSignature} />
           {errorBox}
@@ -690,37 +842,66 @@ export default function CheckInFlow({ slug, clinicName }: { slug: string; clinic
                 {editing[r.key] && r.key === "payment" && <PaymentFields value={rPayment} onChange={setRPayment} />}
               </div>
             ))}
-            <div className="ci-row">
-              <div className="ci-row-head">
-                <div>
-                  <small>Health answers</small>
-                  <strong>Only the doctor can see these</strong>
+            {mokaEnabled(returningForm, "health") && (
+              <div className="ci-row">
+                <div className="ci-row-head">
+                  <div>
+                    <small>Health answers</small>
+                    <strong>Only the doctor can see these</strong>
+                  </div>
+                  <button type="button" className="ci-link" onClick={() => setEditing({ ...editing, health: !editing.health })}>
+                    {editing.health ? "Keep" : "Update"}
+                  </button>
                 </div>
-                <button type="button" className="ci-link" onClick={() => setEditing({ ...editing, health: !editing.health })}>
-                  {editing.health ? "Keep" : "Update"}
-                </button>
+                {editing.health && <HealthFields value={rHealth} onChange={setRHealth} askPregnancy={false} />}
               </div>
-              {editing.health && <HealthFields value={rHealth} onChange={setRHealth} askPregnancy={false} />}
-            </div>
+            )}
           </div>
-          <div className="ci-stack">
-            <div>
-              <label htmlFor="ci-r-reason">What brings you in today? (optional)</label>
-              <Input id="ci-r-reason" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
+          {returningBlocks.map((block) => (
+            <fieldset key={block.id} className="ci-guardian">
+              <legend>{block.title}</legend>
+              {block.description && <p className="ci-sub">{block.description}</p>}
+              <BlockQuestions
+                idPrefix={`ci-r-${block.id}`}
+                questions={block.questions}
+                values={rAnswers[block.id] ?? {}}
+                ctx={{ isMinor: summary.isMinor, paymentType: summary.ruleContext?.paymentType ?? null, sex: summary.ruleContext?.sex ?? null }}
+                documents={returningForm.documents}
+                onChange={(qid, v) => setRAnswers((cur) => ({ ...cur, [block.id]: { ...(cur[block.id] ?? {}), [qid]: v } }))}
+              />
+            </fieldset>
+          ))}
+          {mokaEnabled(returningForm, "health") && (
+            <div className="ci-stack">
+              <div>
+                <label htmlFor="ci-r-reason">What brings you in today? (optional)</label>
+                <Input id="ci-r-reason" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
+              </div>
             </div>
-          </div>
+          )}
           {summary.consentExpired && (
             <div className="ci-resign">
               <div className="notice warning" role="status">
                 Your privacy consent is over a year old. Please sign it again (one tap).
               </div>
-              <ConsentBlock docKey="privacy_popia" checked={consents.privacy} onChange={(v) => setConsents({ ...consents, privacy: v })} />
+              <ConsentBlock
+                doc={documentOf(returningForm, "privacy_popia") ?? { key: "privacy_popia", title: "Privacy notice", body: "", requiresSignature: true }}
+                required
+                checked={consents.privacy === true}
+                onChange={(v) => setConsents({ ...consents, privacy: v })}
+              />
               {summary.isMinor && (
                 <div>
                   <label htmlFor="ci-signer">Name of the parent or guardian signing</label>
                   <Input id="ci-signer" value={signerName} onChange={(e) => setSignerName(e.target.value)} />
                 </div>
               )}
+              <SignaturePad label="Signature" onChange={setSignature} />
+            </div>
+          )}
+          {!summary.consentExpired && returningWantsSignature && (
+            <div className="ci-resign">
+              <h2>Sign with your finger</h2>
               <SignaturePad label="Signature" onChange={setSignature} />
             </div>
           )}

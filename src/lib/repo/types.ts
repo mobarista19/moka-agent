@@ -22,7 +22,12 @@ import type {
   ClinicalNoteRow,
   ClinicRow,
   DeliveryStatus,
-  ConsentDocumentKey,
+  AnswerVisibility,
+  CheckinAnswerRow,
+  CheckinFormRow,
+  CheckinPracticeBlockRow,
+  ClinicDocumentRow,
+  PracticeType,
   GuardianRow,
   Json,
   MessageCategory,
@@ -184,7 +189,8 @@ export interface AddGuardianInput {
 export interface CreatePatientConsentInput {
   clinicId: string;
   patientId: string;
-  documentKey: ConsentDocumentKey;
+  /** A built-in key (treatment_consent...) or a clinic document key. */
+  documentKey: string;
   documentVersion: string;
   signerName: string;
   signerRelationship: string;
@@ -195,6 +201,53 @@ export interface CreatePatientConsentInput {
 export interface CreateIntakeHealthInput {
   clinicId: string;
   patientId: string;
+  answers: Json;
+}
+
+export interface SaveCheckinFormDraftInput {
+  /** 'first_visit' | 'returning' | 'child' | a custom key. */
+  key: string;
+  /** Required when the form does not exist yet. */
+  name?: string;
+  practiceType?: PracticeType | null;
+  draft: Json;
+}
+
+export interface PublishCheckinFormInput {
+  key: string;
+  /** The immutable PublishedForm snapshot (blocks and documents included). */
+  snapshot: Json;
+}
+
+export interface CreatePracticeBlockInput {
+  /** Only for seeding and presets. */
+  id?: string;
+  title: string;
+  description?: string | null;
+  questions: Json;
+}
+
+export interface UpdatePracticeBlockInput {
+  title?: string;
+  description?: string | null;
+  questions?: Json;
+}
+
+export interface SaveClinicDocumentInput {
+  key: string;
+  title: string;
+  body: string;
+  requiresSignature: boolean;
+  shareWithAssistant: boolean;
+}
+
+export interface CreateCheckinAnswersInput {
+  clinicId: string;
+  patientId: string;
+  walkInId?: string | null;
+  formKey: string;
+  formVersion: number;
+  visibility: AnswerVisibility;
   answers: Json;
 }
 
@@ -391,11 +444,31 @@ export interface MokaRepository {
   getLatestConsent(
     clinicId: string,
     patientId: string,
-    documentKey: ConsentDocumentKey,
+    documentKey: string,
   ): Promise<PatientConsentRow | null>;
   createIntakeHealth(input: CreateIntakeHealthInput): Promise<PatientIntakeHealthRow>;
   /** Clinician-only: callers must be gated to owner/clinician (RLS enforces the same). */
   listIntakeHealth(clinicId: string, patientId: string): Promise<PatientIntakeHealthRow[]>;
+
+  // Check-in form builder (migration 0009)
+  listCheckinForms(clinicId: string): Promise<CheckinFormRow[]>;
+  /** Creates the form when missing (name required), otherwise replaces its draft. */
+  saveCheckinFormDraft(clinicId: string, input: SaveCheckinFormDraftInput): Promise<CheckinFormRow>;
+  /** Stores the snapshot as the live version and bumps published_version. Null when the form does not exist. */
+  publishCheckinForm(clinicId: string, input: PublishCheckinFormInput): Promise<CheckinFormRow | null>;
+  listPracticeBlocks(clinicId: string): Promise<CheckinPracticeBlockRow[]>;
+  createPracticeBlock(clinicId: string, input: CreatePracticeBlockInput): Promise<CheckinPracticeBlockRow>;
+  updatePracticeBlock(clinicId: string, blockId: string, patch: UpdatePracticeBlockInput): Promise<CheckinPracticeBlockRow | null>;
+  deletePracticeBlock(clinicId: string, blockId: string): Promise<boolean>;
+  /** Every non-archived version of every document. Use latestDocuments() for the current ones. */
+  listClinicDocuments(clinicId: string): Promise<ClinicDocumentRow[]>;
+  /** A new version when the title, text or signing changed; an in-place update when only the assistant flag changed. */
+  saveClinicDocument(clinicId: string, input: SaveClinicDocumentInput): Promise<ClinicDocumentRow>;
+  /** Hides every version of a document. Returns false when there was none. */
+  archiveClinicDocument(clinicId: string, key: string): Promise<boolean>;
+  createCheckinAnswers(input: CreateCheckinAnswersInput): Promise<CheckinAnswerRow>;
+  /** Callers must gate by role: 'clinician' rows are clinician-only (RLS enforces the same). */
+  listCheckinAnswers(clinicId: string, patientId: string): Promise<CheckinAnswerRow[]>;
 
   // Walk-in queue
   listWalkIns(clinicId: string): Promise<WalkInQueueRow[]>;

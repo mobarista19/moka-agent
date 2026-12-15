@@ -12,8 +12,30 @@ import { SA_MEDICAL_AID_SCHEMES } from "../pms/adapter";
 import type { UpdatePatientDetailsInput } from "../repo/types";
 import type { Json, PatientRow } from "../supabase/types";
 import { CHECKIN_LANGUAGES, COMMON_ALLERGIES, COMMON_CONDITIONS, GUARDIAN_RELATIONSHIPS } from "./content";
+import { consentField } from "./documents";
+import {
+  defaultPublishedForm,
+  documentOf,
+  mokaEnabled,
+  practiceSteps,
+  type PublishedForm,
+} from "./form";
+import {
+  splitAnswersByVisibility,
+  validateBlockAnswers,
+  type PatientFieldKey,
+  type RuleContext,
+  type ValidAnswer,
+} from "./questions";
 
 export type CheckInMode = "first" | "child" | "returning";
+
+/** Plain wording kept from the original three consents. Other documents say "Please agree to <title>." */
+const LEGACY_CONSENT_ERRORS: Record<string, string> = {
+  treatment_consent: "Please agree to the consent to treatment.",
+  privacy_popia: "Please agree to the privacy notice.",
+  account_responsibility: "Please agree to the account terms.",
+};
 
 export interface ValidGuardian {
   name: string;
@@ -23,11 +45,17 @@ export interface ValidGuardian {
   signsToday: boolean;
 }
 
-export interface ValidConsents {
-  treatment: boolean;
-  privacy: boolean;
-  account: boolean;
-  reminders: boolean;
+/** A document the patient signs in this check-in, with the version of the text they saw. */
+export interface SignedDocument {
+  key: string;
+  version: string;
+}
+
+/** Answers to the practice's own blocks, ready to store. */
+export interface ValidPracticeAnswers {
+  answers: ValidAnswer[];
+  /** Fields the answers save to on the patient record (only the whitelisted ones). */
+  patientPatch: UpdatePatientDetailsInput;
 }
 
 export interface ValidCheckIn {
@@ -43,9 +71,15 @@ export interface ValidCheckIn {
   signerName: string;
   signerRelationship: string;
   signature: string;
-  consents: ValidConsents;
+  /** Documents signed with that signature. */
+  signedDocuments: SignedDocument[];
+  /** The patient ticked the reminders opt-in. */
+  reminders: boolean;
   /** Clinician-only answers, or null when nothing was provided. */
   health: Record<string, Json> | null;
+  practice: ValidPracticeAnswers;
+  formKey: string;
+  formVersion: number;
   reason: string | null;
   email: string | null;
 }
@@ -202,26 +236,95 @@ function validateGuardians(raw: unknown): { ok: true; guardians: ValidGuardian[]
   return { ok: true, guardians };
 }
 
-export function validateConsentsAndSignature(
+/**
+ * Checks the ticks for the documents on the sign step and the drawn signature.
+ * Returns the documents signed: every required one, plus the optional ones the patient ticked.
+ */
+export function validateDocumentsAndSignature(
   body: Body,
-  required: { treatment: boolean; privacy: boolean; account: boolean },
-): { ok: true; consents: ValidConsents; signature: string } | { ok: false; field: string; error: string } {
-  const c = isObj(body.consents) ? body.consents : {};
-  const consents: ValidConsents = {
-    treatment: c.treatment === true,
-    privacy: c.privacy === true,
-    account: c.account === true,
-    reminders: c.reminders === true,
-  };
-  if (required.treatment && !consents.treatment) return { ok: false, field: "treatment", error: "Please agree to the consent to treatment." };
-  if (required.privacy && !consents.privacy) return { ok: false, field: "privacy", error: "Please agree to the privacy notice." };
-  if (required.account && !consents.account) return { ok: false, field: "account", error: "Please agree to the account terms." };
+  form: PublishedForm,
+  only?: readonly string[],
+): { ok: true; signed: SignedDocument[]; signature: string } | { ok: false; field: string; error: string } {
+  const ticks = isObj(body.consents) ? body.consents : {};
+  const signed: SignedDocument[] = [];
+  for (const entry of form.sign) {
+    if (only && !only.includes(entry.key)) continue;
+    const doc = documentOf(form, entry.key);
+    if (!doc || !doc.requiresSignature) continue;
+    const ticked = ticks[consentField(entry.key)] === true;
+    if (entry.required && !ticked) {
+      return { ok: false, field: consentField(entry.key), error: LEGACY_CONSENT_ERRORS[entry.key] ?? `Please agree to ${doc.title}.` };
+    }
+    if (ticked) signed.push({ key: doc.key, version: doc.version });
+  }
   const signature = validSignature(body.signature);
   if (!signature) return { ok: false, field: "signature", error: "Please sign with your finger in the box." };
-  return { ok: true, consents, signature };
+  return { ok: true, signed, signature };
 }
 
-export function validateFirstVisit(body: Body, mode: "first" | "child", now: Date = new Date()): CheckInValidation {
+const PATCH_FIELD_MAX: Record<PatientFieldKey, number> = { preferredName: 60, email: 200, addressLine: 200, city: 80, postalCode: 10 };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Validates the answers to the practice's blocks and collects what they save to the patient record. */
+export function validatePracticeAnswers(
+  form: PublishedForm,
+  raw: unknown,
+  ctx: RuleContext,
+): { ok: true; value: ValidPracticeAnswers } | { ok: false; field: string; error: string } {
+  const steps = practiceSteps(form);
+  if (steps.length === 0) return { ok: true, value: { answers: [], patientPatch: {} } };
+  const result = validateBlockAnswers(steps.map((s) => s.block), raw, ctx);
+  if (!result.ok) return result;
+  const patientPatch: Record<string, string> = {};
+  for (const a of result.answers) {
+    if (a.question.saveTo.kind !== "patient" || typeof a.value !== "string") continue;
+    const field = a.question.saveTo.field;
+    if (a.value.length > PATCH_FIELD_MAX[field] || (field === "email" && !EMAIL_RE.test(a.value))) {
+      return { ok: false, field: `q:${a.question.id}`, error: `Check your answer to "${a.question.label}".` };
+    }
+    patientPatch[field] = a.value;
+  }
+  // Agreeing to a document is recorded as a signed consent, so the question must point at one in this form.
+  for (const a of result.answers) {
+    if (a.question.type === "agree_document" && !documentOf(form, a.question.documentKey ?? "")) {
+      return { ok: false, field: `q:${a.question.id}`, error: `"${a.question.label}" is not available right now.` };
+    }
+  }
+  return { ok: true, value: { answers: result.answers, patientPatch: patientPatch as UpdatePatientDetailsInput } };
+}
+
+/** Documents agreed to through "agree to a document" questions (not already signed on the sign step). */
+export function agreedDocuments(form: PublishedForm, practice: ValidPracticeAnswers, already: readonly SignedDocument[]): SignedDocument[] {
+  const out: SignedDocument[] = [];
+  for (const a of practice.answers) {
+    if (a.question.type !== "agree_document" || a.value !== true) continue;
+    const doc = documentOf(form, a.question.documentKey ?? "");
+    if (!doc || !doc.requiresSignature) continue;
+    if ([...already, ...out].some((d) => d.key === doc.key)) continue;
+    out.push({ key: doc.key, version: doc.version });
+  }
+  return out;
+}
+
+/** Practice-saved fields only fill what the Moka blocks left empty. */
+function mergePracticePatch(patch: UpdatePatientDetailsInput, extra: UpdatePatientDetailsInput): UpdatePatientDetailsInput {
+  const out: Record<string, unknown> = { ...patch };
+  for (const [k, v] of Object.entries(extra)) {
+    if (out[k] === undefined || out[k] === null || out[k] === "") out[k] = v;
+  }
+  return out as UpdatePatientDetailsInput;
+}
+
+export function validateFirstVisit(
+  body: Body,
+  mode: "first" | "child",
+  now: Date = new Date(),
+  form: PublishedForm = defaultPublishedForm(),
+): CheckInValidation {
+  const withEmergency = mokaEnabled(form, "emergency");
+  const withPayment = mokaEnabled(form, "medical_aid");
+  const withGuardians = mokaEnabled(form, "guardians");
+  const withHealth = mokaEnabled(form, "health");
   const firstNames = str(body.firstNames, 80);
   const surname = str(body.surname, 80);
   if (!firstNames) return fail("firstNames", "Enter your first names.");
@@ -266,13 +369,13 @@ export function validateFirstVisit(body: Body, mode: "first" | "child", now: Dat
   if (!str(body.addressLine, 200)) return fail("addressLine", "Enter your home address.");
   if (!str(body.city, 80)) return fail("city", "Enter your city or town.");
 
-  const emergencyGiven = ["name", "phone", "relationship"].some((k) => typeof emergency[k] === "string" && (emergency[k] as string).trim());
+  const emergencyGiven = withEmergency && ["name", "phone", "relationship"].some((k) => typeof emergency[k] === "string" && (emergency[k] as string).trim());
   // Children are covered by their parents' details; adults must give an emergency contact.
   const earlyDob =
     idType === "sa_id" ? parseSaId(body.idNumber as string, now).dateOfBirth : typeof body.dateOfBirth === "string" ? body.dateOfBirth : undefined;
   const earlyAge = earlyDob ? ageFromDateOfBirth(earlyDob, now) : null;
   const likelyMinor = mode === "child" || (earlyAge !== null && earlyAge < 18);
-  if (emergencyGiven || !likelyMinor) {
+  if (withEmergency && (emergencyGiven || !likelyMinor)) {
     if (!str(emergency.name, 120)) return fail("emergencyName", "Enter an emergency contact's name.");
     if (!str(emergency.relationship, 60)) return fail("emergencyRelationship", "Enter how the emergency contact is related to you.");
     detailsBody.emergencyContactName = emergency.name;
@@ -283,8 +386,12 @@ export function validateFirstVisit(body: Body, mode: "first" | "child", now: Dat
     }
   }
 
-  const payment = validatePayment(body.payment);
-  if (!payment.ok) return fail(payment.field, payment.error);
+  let paymentPatch: UpdatePatientDetailsInput = {};
+  if (withPayment) {
+    const payment = validatePayment(body.payment);
+    if (!payment.ok) return fail(payment.field, payment.error);
+    paymentPatch = payment.patch;
+  }
 
   const details = validatePatientDetailsPatch(
     detailsBody,
@@ -296,20 +403,19 @@ export function validateFirstVisit(body: Body, mode: "first" | "child", now: Dat
   );
   if (!details.ok) return fail(details.field, details.error);
 
-  const patch: UpdatePatientDetailsInput = {
+  const basePatch: UpdatePatientDetailsInput = {
     ...details.patch,
-    ...payment.patch,
+    ...paymentPatch,
     preferredName,
-    whatsappOptIn: (isObj(body.consents) ? body.consents.reminders === true : false) || undefined,
   };
-  if (!patch.dateOfBirth) return fail("idNumber", "We could not read a date of birth from that ID.");
-  const age = ageFromDateOfBirth(patch.dateOfBirth, now);
+  if (!basePatch.dateOfBirth) return fail("idNumber", "We could not read a date of birth from that ID.");
+  const age = ageFromDateOfBirth(basePatch.dateOfBirth, now);
   const isMinor = mode === "child" || (age !== null && age < 18);
 
   let guardians: ValidGuardian[] = [];
   let signerName = fullName;
   let signerRelationship = "self";
-  if (isMinor) {
+  if (isMinor && withGuardians) {
     const g = validateGuardians(body.guardians);
     if (!g.ok) return fail(g.field, g.error);
     guardians = g.guardians;
@@ -318,10 +424,24 @@ export function validateFirstVisit(body: Body, mode: "first" | "child", now: Dat
     signerRelationship = signer.relationship;
   }
 
-  const signed = validateConsentsAndSignature(body, { treatment: true, privacy: true, account: true });
-  if (!signed.ok) return fail(signed.field, signed.error);
+  // The practice's own questions. Rules look at who the patient is and how they pay.
+  const practice = validatePracticeAnswers(form, body.blocks, {
+    isMinor,
+    paymentType: basePatch.paymentType === "medical_aid" ? "medical_aid" : basePatch.paymentType === "cash" ? "cash" : null,
+    sex: basePatch.sex ?? null,
+  });
+  if (!practice.ok) return fail(practice.field, practice.error);
+  const patch = mergePracticePatch(basePatch, practice.value.patientPatch);
 
-  const { health, reason } = validateHealth(body.health, patch.sex, age, body.reason);
+  const signed = validateDocumentsAndSignature(body, form);
+  if (!signed.ok) return fail(signed.field, signed.error);
+  const agreed = agreedDocuments(form, practice.value, signed.signed);
+  const reminders = signed.signed.some((d) => d.key === "reminders_optin");
+  if (reminders) patch.whatsappOptIn = true;
+
+  const { health, reason } = withHealth
+    ? validateHealth(body.health, patch.sex, age, body.reason)
+    : { health: null, reason: null };
   const email = typeof patch.email === "string" ? patch.email : null;
 
   return {
@@ -337,8 +457,12 @@ export function validateFirstVisit(body: Body, mode: "first" | "child", now: Dat
       signerName,
       signerRelationship,
       signature: signed.signature,
-      consents: signed.consents,
+      signedDocuments: [...signed.signed, ...agreed],
+      reminders,
       health,
+      practice: practice.value,
+      formKey: form.key,
+      formVersion: form.version,
       reason,
       email,
     },

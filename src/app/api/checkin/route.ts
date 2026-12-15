@@ -2,13 +2,16 @@
  * POST /api/checkin  (public, unauthenticated)
  *
  * Creates the walk-in from the QR self check-in flow. Modes:
- *  - "first" / "child": full intake, validated server-side.
+ *  - "first" / "child": full intake, validated server-side against the clinic's
+ *    PUBLISHED form (the GP default when it has none).
  *  - "returning": re-verified with ID + last 4 cellphone digits, optional edits.
  * Returns only the queue position and first name. Never returns stored details.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { checkLookupLimits, checkSubmitLimit, LOOKUP_RATE_LIMITED } from "@/lib/checkin/guard";
+import { formForMode } from "@/lib/checkin/form";
+import { loadCheckInForms } from "@/lib/checkin/forms-service";
 import {
   GENERIC_LOOKUP_ERROR,
   findVerifiedPatient,
@@ -38,7 +41,8 @@ export async function POST(request: NextRequest) {
       }
       const patient = await findVerifiedPatient(repo, clinic.id, body.idNumber, body.phoneLast4);
       if (!patient) return NextResponse.json({ error: GENERIC_LOOKUP_ERROR }, { status: 404 });
-      const outcome = await submitReturning(repo, clinic, patient, body);
+      const form = formForMode(await loadCheckInForms(repo, clinic.id), "returning");
+      const outcome = await submitReturning(repo, clinic, patient, body, form);
       if (!outcome.ok) return NextResponse.json({ error: outcome.error, field: outcome.field }, { status: outcome.status });
       return NextResponse.json({ checkedIn: true, ...outcome.result }, { status: 201 });
     }
@@ -49,7 +53,9 @@ export async function POST(request: NextRequest) {
     if (!checkSubmitLimit(clinic.id, request.headers)) {
       return NextResponse.json({ error: LOOKUP_RATE_LIMITED }, { status: 429 });
     }
-    const valid = validateFirstVisit(body, mode);
+    // The form is read here, not taken from the client: the published form is the only source of truth.
+    const form = formForMode(await loadCheckInForms(repo, clinic.id), mode);
+    const valid = validateFirstVisit(body, mode, new Date(), form);
     if (!valid.ok) return NextResponse.json({ error: valid.error, field: valid.field }, { status: 400 });
     const result = await submitFirstVisit(repo, clinic, valid.value);
     return NextResponse.json({ checkedIn: true, ...result }, { status: 201 });

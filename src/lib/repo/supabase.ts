@@ -11,6 +11,7 @@
  */
 
 import { patientDetailsColumns } from "./patient-details";
+import { latestDocuments, planDocumentSave } from "../checkin/documents";
 import { randomUUID } from "node:crypto";
 import { isDuplicateError, isOverlapError } from "../booking";
 import {
@@ -35,7 +36,10 @@ import type {
   CashReceiptRow,
   ClinicalNoteRow,
   ClinicMemberRow,
-  ConsentDocumentKey,
+  CheckinAnswerRow,
+  CheckinFormRow,
+  CheckinPracticeBlockRow,
+  ClinicDocumentRow,
   GuardianRow,
   PatientConsentRow,
   PatientIntakeHealthRow,
@@ -59,7 +63,13 @@ import {
   type CreateCallbackInput,
   type CreateCashReceiptInput,
   type CreateClinicalNoteInput,
+  type CreateCheckinAnswersInput,
   type CreateIntakeHealthInput,
+  type CreatePracticeBlockInput,
+  type PublishCheckinFormInput,
+  type SaveCheckinFormDraftInput,
+  type SaveClinicDocumentInput,
+  type UpdatePracticeBlockInput,
   type CreatePatientConsentInput,
   type CreateStaffProfileInput,
   type CreateRoomInput,
@@ -495,7 +505,7 @@ export class SupabaseRepository implements MokaRepository {
   async getLatestConsent(
     clinicId: string,
     patientId: string,
-    documentKey: ConsentDocumentKey,
+    documentKey: string,
   ): Promise<PatientConsentRow | null> {
     const { data, error } = await this.client
       .from("patient_consents")
@@ -523,6 +533,238 @@ export class SupabaseRepository implements MokaRepository {
   async listIntakeHealth(clinicId: string, patientId: string): Promise<PatientIntakeHealthRow[]> {
     const { data, error } = await this.client
       .from("patient_intake_health")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("patient_id", patientId)
+      .order("created_at", { ascending: false });
+    throwIfError(error);
+    return data ?? [];
+  }
+
+  // ---- Check-in form builder (migration 0009) -----------------------------
+
+  async listCheckinForms(clinicId: string): Promise<CheckinFormRow[]> {
+    const { data, error } = await this.client
+      .from("checkin_forms")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .order("created_at", { ascending: true })
+      .order("key", { ascending: true });
+    throwIfError(error);
+    return data ?? [];
+  }
+
+  async saveCheckinFormDraft(clinicId: string, input: SaveCheckinFormDraftInput): Promise<CheckinFormRow> {
+    const nowIso = new Date().toISOString();
+    const { data: existing, error: readError } = await this.client
+      .from("checkin_forms")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("key", input.key)
+      .maybeSingle();
+    throwIfError(readError);
+    if (existing) {
+      const row: Partial<CheckinFormRow> = { draft_json: input.draft, draft_updated_at: nowIso, updated_at: nowIso };
+      if (input.name?.trim()) row.name = input.name.trim();
+      if (input.practiceType !== undefined) row.practice_type = input.practiceType;
+      const { data, error } = await this.client
+        .from("checkin_forms")
+        .update(row)
+        .eq("clinic_id", clinicId)
+        .eq("id", existing.id)
+        .select("*")
+        .single();
+      throwIfError(error);
+      return data!;
+    }
+    const name = input.name?.trim();
+    if (!name) throw new RepoError("A new form needs a name", "23514");
+    const { data, error } = await this.client
+      .from("checkin_forms")
+      .insert({
+        clinic_id: clinicId,
+        key: input.key,
+        name,
+        practice_type: input.practiceType ?? null,
+        draft_json: input.draft,
+        draft_updated_at: nowIso,
+      })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async publishCheckinForm(clinicId: string, input: PublishCheckinFormInput): Promise<CheckinFormRow | null> {
+    const { data: existing, error: readError } = await this.client
+      .from("checkin_forms")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("key", input.key)
+      .maybeSingle();
+    throwIfError(readError);
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    const { data, error } = await this.client
+      .from("checkin_forms")
+      .update({
+        published_version: existing.published_version + 1,
+        published_json: input.snapshot,
+        published_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq("clinic_id", clinicId)
+      .eq("id", existing.id)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error);
+    return data;
+  }
+
+  async listPracticeBlocks(clinicId: string): Promise<CheckinPracticeBlockRow[]> {
+    const { data, error } = await this.client
+      .from("checkin_practice_blocks")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .order("created_at", { ascending: true })
+      .order("title", { ascending: true });
+    throwIfError(error);
+    return data ?? [];
+  }
+
+  async createPracticeBlock(clinicId: string, input: CreatePracticeBlockInput): Promise<CheckinPracticeBlockRow> {
+    const { data, error } = await this.client
+      .from("checkin_practice_blocks")
+      .insert({
+        ...(input.id ? { id: input.id } : {}),
+        clinic_id: clinicId,
+        title: input.title.trim(),
+        description: input.description?.trim() || null,
+        questions: input.questions,
+      })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async updatePracticeBlock(
+    clinicId: string,
+    blockId: string,
+    patch: UpdatePracticeBlockInput,
+  ): Promise<CheckinPracticeBlockRow | null> {
+    const row: Partial<CheckinPracticeBlockRow> = { updated_at: new Date().toISOString() };
+    if (patch.title !== undefined) row.title = patch.title.trim();
+    if (patch.description !== undefined) row.description = patch.description?.trim() || null;
+    if (patch.questions !== undefined) row.questions = patch.questions;
+    const { data, error } = await this.client
+      .from("checkin_practice_blocks")
+      .update(row)
+      .eq("clinic_id", clinicId)
+      .eq("id", blockId)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error);
+    return data;
+  }
+
+  async deletePracticeBlock(clinicId: string, blockId: string): Promise<boolean> {
+    const { data, error } = await this.client
+      .from("checkin_practice_blocks")
+      .delete()
+      .eq("clinic_id", clinicId)
+      .eq("id", blockId)
+      .select("id");
+    throwIfError(error);
+    return (data ?? []).length > 0;
+  }
+
+  async listClinicDocuments(clinicId: string): Promise<ClinicDocumentRow[]> {
+    const { data, error } = await this.client
+      .from("clinic_documents")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .is("archived_at", null)
+      .order("key", { ascending: true })
+      .order("version", { ascending: true });
+    throwIfError(error);
+    return data ?? [];
+  }
+
+  async saveClinicDocument(clinicId: string, input: SaveClinicDocumentInput): Promise<ClinicDocumentRow> {
+    const { data: rows, error: readError } = await this.client
+      .from("clinic_documents")
+      .select("*")
+      .eq("clinic_id", clinicId)
+      .eq("key", input.key)
+      .order("version", { ascending: false });
+    throwIfError(readError);
+    const all = rows ?? [];
+    const latest = latestDocuments(all)[0] ?? null;
+    const plan = planDocumentSave(latest, input);
+    if (plan === "noop" && latest) return latest;
+    if (plan === "update_flags" && latest) {
+      const { data, error } = await this.client
+        .from("clinic_documents")
+        .update({ share_with_assistant: input.shareWithAssistant, updated_at: new Date().toISOString() })
+        .eq("clinic_id", clinicId)
+        .eq("id", latest.id)
+        .select("*")
+        .single();
+      throwIfError(error);
+      return data!;
+    }
+    const { data, error } = await this.client
+      .from("clinic_documents")
+      .insert({
+        clinic_id: clinicId,
+        key: input.key,
+        title: input.title,
+        body: input.body,
+        version: all.reduce((max, d) => Math.max(max, d.version), 0) + 1,
+        requires_signature: input.requiresSignature,
+        share_with_assistant: input.shareWithAssistant,
+      })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async archiveClinicDocument(clinicId: string, key: string): Promise<boolean> {
+    const nowIso = new Date().toISOString();
+    const { data, error } = await this.client
+      .from("clinic_documents")
+      .update({ archived_at: nowIso, updated_at: nowIso })
+      .eq("clinic_id", clinicId)
+      .eq("key", key)
+      .is("archived_at", null)
+      .select("id");
+    throwIfError(error);
+    return (data ?? []).length > 0;
+  }
+
+  async createCheckinAnswers(input: CreateCheckinAnswersInput): Promise<CheckinAnswerRow> {
+    const { data, error } = await this.client
+      .from("checkin_answers")
+      .insert({
+        clinic_id: input.clinicId,
+        patient_id: input.patientId,
+        walk_in_id: input.walkInId ?? null,
+        form_key: input.formKey,
+        form_version: input.formVersion,
+        visibility: input.visibility,
+        answers: input.answers,
+      })
+      .select("*")
+      .single();
+    throwIfError(error);
+    return data!;
+  }
+
+  async listCheckinAnswers(clinicId: string, patientId: string): Promise<CheckinAnswerRow[]> {
+    const { data, error } = await this.client
+      .from("checkin_answers")
       .select("*")
       .eq("clinic_id", clinicId)
       .eq("patient_id", patientId)
