@@ -1,27 +1,7 @@
 "use client";
 import { canViewPracticeNav } from "@/lib/staff/profiles";
-import type { CallbackRequestRow } from "@/lib/supabase/types";
+import { receptionMetrics, slaOutcome } from "@/lib/voice/dashboard";
 import { type Dashboard, formatZar } from "./useDashboard";
-
-const OPEN_STATUSES: readonly CallbackRequestRow["status"][] = [
-  "new",
-  "claimed",
-  "escalated",
-];
-
-function ts(iso: string | null): number | null {
-  if (!iso) return null;
-  const n = Date.parse(iso);
-  return Number.isNaN(n) ? null : n;
-}
-
-/** A resolved callback that has an SLA deadline, and whether it met it. */
-function slaOutcome(c: CallbackRequestRow): "met" | "missed" | null {
-  const closed = ts(c.closed_at);
-  const due = ts(c.response_due_at);
-  if (closed === null || due === null) return null;
-  return closed <= due ? "met" : "missed";
-}
 
 function rate(met: number, measured: number): string {
   return measured === 0 ? "—" : `${Math.round((met / measured) * 100)}%`;
@@ -54,7 +34,6 @@ export default function InsightsView({ model }: { model: Dashboard }) {
     receipts,
     checkoutHandoffs,
     staffProfiles,
-    defaultFee,
   } = model;
 
   if (!canViewPracticeNav(role)) {
@@ -66,17 +45,10 @@ export default function InsightsView({ model }: { model: Dashboard }) {
     );
   }
 
-  const now = Date.now();
-
-  // Recovered missed calls (AI-answered voice + missed-call WhatsApp recovery).
-  const recovered = callLogs.filter(
-    (c) => c.channel === "voice_ai" || c.channel === "missed_call_whatsapp",
-  );
-  const afterHours = recovered.filter((c) => c.is_after_hours).length;
-  const potentialRevenue = recovered.length * defaultFee;
+  const stats = receptionMetrics(appointments, callbacks, callLogs, Date.now());
 
   // Foot traffic.
-  const booked = appointments.length;
+  const booked = stats.bookings;
   const walkInCount = walkIns.length;
 
   // Payment mix across visits (appointments + walk-ins).
@@ -87,16 +59,6 @@ export default function InsightsView({ model }: { model: Dashboard }) {
   const dirAid = patients.filter((p) => p.payment_type === "medical_aid").length;
   const dirCash = patients.filter((p) => p.payment_type === "cash").length;
   const totalReceipted = receipts.reduce((sum, r) => sum + r.amount_zar, 0);
-
-  // Callback SLA.
-  const outcomes = callbacks.map(slaOutcome);
-  const slaMet = outcomes.filter((o) => o === "met").length;
-  const slaMeasured = outcomes.filter((o) => o !== null).length;
-  const open = callbacks.filter((c) => OPEN_STATUSES.includes(c.status));
-  const overdue = open.filter((c) => {
-    const due = ts(c.response_due_at);
-    return c.status === "escalated" || (due !== null && due < now);
-  }).length;
 
   // Per-staff breakdown.
   const rows = staffProfiles
@@ -137,22 +99,21 @@ export default function InsightsView({ model }: { model: Dashboard }) {
   return (
     <div className="mx-auto max-w-5xl py-6">
       <p className="info">
-        Operational and ROI figures only. No patient names, phone numbers or
-        clinical notes appear on this page.
+        Bookings count confirmed and completed appointments. Callback timing
+        uses the first recorded contact against its response target.
       </p>
 
       <div className="kpi-grid">
         <div className="kpi-card">
-          <span className="eyebrow">Recovered missed calls</span>
-          <strong>{recovered.length}</strong>
+          <span className="eyebrow">Voice bookings</span>
+          <strong>{stats.voiceBookings}</strong>
           <small>
-            {afterHours} after hours · est. potential revenue{" "}
-            {formatZar(potentialRevenue)} (calls × default fee, not realised)
+            {stats.abandoned} abandoned voice calls in the latest {callLogs.length} call logs
           </small>
         </div>
 
         <div className="kpi-card">
-          <span className="eyebrow">Foot traffic</span>
+          <span className="eyebrow">Bookings &amp; walk-ins</span>
           <strong>{booked + walkInCount}</strong>
           <small>
             {booked} appointments · {walkInCount} walk-ins
@@ -187,11 +148,11 @@ export default function InsightsView({ model }: { model: Dashboard }) {
         </div>
 
         <div className="kpi-card">
-          <span className="eyebrow">Callback SLA compliance</span>
-          <strong>{rate(slaMet, slaMeasured)}</strong>
+          <span className="eyebrow">On-time callbacks</span>
+          <strong>{rate(stats.onTime, stats.measured)}</strong>
           <small>
-            {slaMet} of {slaMeasured} resolved within SLA · {open.length} open ·{" "}
-            {overdue} overdue
+            {stats.onTime} of {stats.measured} on time · {stats.unresolved} unresolved ·{" "}
+            {stats.overdue} overdue
           </small>
         </div>
       </div>

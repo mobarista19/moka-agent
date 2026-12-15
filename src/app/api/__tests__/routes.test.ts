@@ -169,69 +169,32 @@ describe("Retell AI webhooks (/api/webhooks/retell/*)", () => {
     expect(res.status).toBe(401);
   });
 
-  it("books a live slot with a valid signature, routes medication to staff, and records events", async () => {
-    // Get available slots
-    const availRes = await retellAvailabilityPost(
-      makeSignedRetellReq("http://localhost:3000/api/webhooks/retell/availability", {
-        agent_id: "agent_sandbox_sandton_dental",
-      }),
-    );
-    expect(availRes.status).toBe(200);
-    const availJson = (await availRes.json()) as { slots: Array<{ startsAt: string }> };
-    expect(availJson.slots.length).toBeGreaterThan(0);
-
-    // Book first open slot
-    const bookRes = await retellBookPost(
-      makeSignedRetellReq("http://localhost:3000/api/webhooks/retell/book-appointment", {
-        agent_id: "agent_sandbox_sandton_dental",
-        call_id: "call_retell_001",
-        service_type_id: SANDBOX_SERVICE_IDS.dentalCheckup,
-        patient_name: "Mpho Sithole",
-        patient_phone_e164: "+27110006001",
-        starts_at_iso: availJson.slots[0]!.startsAt,
-        whatsapp_opt_in: true,
-      }),
-    );
-    expect(bookRes.status).toBe(200);
-    const bookJson = (await bookRes.json()) as { booked: boolean; action: string };
-    expect(bookJson.booked).toBe(true);
-    expect(bookJson.action).toBe("confirmed");
-
-    // Medication enquiry routed to medication_staff_only
-    const medRes = await retellCallbackPost(
-      makeSignedRetellReq("http://localhost:3000/api/webhooks/retell/callback-request", {
-        agent_id: "agent_sandbox_soweto_gp",
-        call_id: "call_retell_med_001",
-        caller_name: "Tumi Phiri",
-        caller_phone_e164: "+27110006002",
-        caller_utterance: "I need a repeat prescription for Schedule 5 sleeping pills",
-      }),
-    );
-    expect(medRes.status).toBe(200);
-    const medJson = (await medRes.json()) as { saved: boolean; urgencyFlag: string };
-    expect(medJson.saved).toBe(true);
-    expect(medJson.urgencyFlag).toBe("medication_staff_only");
-
-    // Post-call event logs metadata without raw clinical transcripts
-    const evRes = await retellEventsPost(
-      makeSignedRetellReq("http://localhost:3000/api/webhooks/retell/events", {
-        event: "call_ended",
-        call: {
-          call_id: "call_retell_001",
-          agent_id: "agent_sandbox_sandton_dental",
-          from_number: "+27110006001",
-          duration_ms: 94_000,
-          call_analysis: {
-            custom_analysis_data: {
-              outcome: "callback_requested",
-              detected_language: "en",
-              code_switching_detected: false,
-            },
-          },
-        },
-      }),
-    );
-    expect(evRes.status).toBe(200);
+  // Successful signed, multi-turn calls are exercised end to end by provider-integration.test.ts.
+  it("rejects the old signed flat tool payloads and unbound events without writing", async () => {
+    const repo = getDemoRepository();
+    const clinicId = SANDBOX_CLINIC_IDS.dental;
+    const counts = async () => [
+      (await repo.listAppointments(clinicId)).length,
+      (await repo.listCallbacks(clinicId)).length,
+      (await repo.listCallLogs(clinicId)).length,
+    ];
+    const before = await counts();
+    const flat = {
+      agent_id: "agent_sandbox_sandton_dental", call_id: "call_legacy",
+      service_type_id: SANDBOX_SERVICE_IDS.dentalCheckup,
+      patient_name: "Test Caller", patient_phone_e164: "+27110006001",
+      caller_phone_e164: "+27110006001", caller_utterance: "yes",
+    };
+    for (const [path, post, payload] of [
+      ["availability", retellAvailabilityPost, flat],
+      ["book-appointment", retellBookPost, flat],
+      ["callback-request", retellCallbackPost, flat],
+      ["events", retellEventsPost, {event: "call_ended", call: flat}],
+    ] as const) {
+      const res = await post(makeSignedRetellReq("http://localhost:3000/api/webhooks/retell/" + path, payload));
+      expect(res.status).toBe(400);
+    }
+    expect(await counts()).toEqual(before);
   });
 });
 

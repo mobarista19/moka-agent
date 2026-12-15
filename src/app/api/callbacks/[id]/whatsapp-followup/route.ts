@@ -23,6 +23,9 @@ export async function POST(
     if (!callback) {
       return NextResponse.json({ error: "Callback request not found" }, { status: 404 });
     }
+    if (callback.source === "voice_ai") {
+      return NextResponse.json({ error: "No WhatsApp permission for voice callbacks." }, { status: 403 });
+    }
 
     const clinic = await repo.getClinicById(staff.clinicId);
     if (!clinic) {
@@ -50,7 +53,7 @@ export async function POST(
     await repo.recordAuditEvent({
       clinicId: clinic.id,
       actorUserId: staff.userId,
-      eventType: "callback.whatsapp_followup_sent",
+      eventType: sent.dryRun ? "callback.whatsapp_followup_simulated" : "callback.whatsapp_followup_sent",
       entityType: "callback_request",
       entityId: callback.id,
       metadata: { template_name: "staff_followup_neutral", dry_run: sent.dryRun, status: sent.status },

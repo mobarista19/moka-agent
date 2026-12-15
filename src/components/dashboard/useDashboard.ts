@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isResolved, type ReceptionTicket } from "@/lib/voice/dashboard";
 import {
   formatForPmsClipboard,
   isPmsEnabled,
@@ -28,7 +29,6 @@ import type {
   AuditEventRow,
   BookingMode,
   CallLogRow,
-  CallbackRequestRow,
   CashReceiptRow,
   ClinicRow,
   GuardianRow,
@@ -191,7 +191,7 @@ export default function useDashboard() {
 
   // Layout
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [callbacks, setCallbacks] = useState<CallbackRequestRow[]>([]);
+  const [callbacks, setCallbacks] = useState<ReceptionTicket[]>([]);
   const [appointments, setAppointments] = useState<AppointmentWithService[]>(
     [],
   );
@@ -403,7 +403,7 @@ export default function useDashboard() {
           return;
         }
         const cbJson = (await cbRes.json()) as {
-          callbacks: CallbackRequestRow[];
+          callbacks: ReceptionTicket[];
           mode: "demo" | "supabase";
         };
         const apptJson = (await apptRes.json()) as {
@@ -477,6 +477,60 @@ export default function useDashboard() {
     void loadAll();
   }, [loadAll]);
 
+  // The simulator only broadcasts the slug. Always read the staff-scoped
+  // snapshot on the server. A full loadAll() here would reset unsaved edits.
+  const deskSlug = clinic?.is_sandbox && mode === "demo" && clinic.id === clinicId
+    ? clinic.slug : null;
+  useEffect(() => {
+    if (!deskSlug) return;
+    let current: AbortController | undefined;
+    async function updateDesk() {
+      current?.abort();
+      current = new AbortController();
+      const { signal } = current;
+      const epoch = request.current;
+      try {
+        const res = await fetch("/api/sandbox/reception", {
+          headers: headers(), signal, cache: "no-store",
+        });
+        if (!res.ok) return;
+        const snapshot: {
+          clinicId: string;
+          appointments: AppointmentWithService[];
+          callbacks: ReceptionTicket[];
+          callLogs: CallLogRow[];
+        } = await res.json();
+        if (signal.aborted || epoch !== request.current || snapshot.clinicId !== clinicId) return;
+        setCallbacks(snapshot.callbacks);
+        setAppointments(snapshot.appointments);
+        setCallLogs(snapshot.callLogs);
+      } catch {
+        // A later focus, broadcast or poll can recover without closing an open form.
+      }
+    }
+    const channel = typeof BroadcastChannel === "function"
+      ? new BroadcastChannel("moka:reception") : null;
+    channel?.addEventListener("message", (event) => {
+      if (event.data?.clinic === deskSlug) void updateDesk();
+    });
+    window.addEventListener("focus", updateDesk);
+    // Also catch provider-side updates and browsers without BroadcastChannel.
+    const timer = window.setInterval(updateDesk, 10_000);
+    return () => {
+      current?.abort();
+      channel?.close();
+      window.removeEventListener("focus", updateDesk);
+      window.clearInterval(timer);
+    };
+  }, [deskSlug, headers, clinicId]);
+
+  function notifyDesk() {
+    if (!deskSlug || typeof BroadcastChannel !== "function") return;
+    const channel = new BroadcastChannel("moka:reception");
+    channel.postMessage({ clinic: deskSlug });
+    channel.close();
+  }
+
   const loadNotes = useCallback(
     async (patientId: string) => {
       const requestId = ++notesRequestRef.current;
@@ -516,12 +570,16 @@ export default function useDashboard() {
   const refresh = () => loadAll(false);
 
   function resetForClinicSwitch(nextClinicId: string) {
+    request.current++;
+    notesRequestRef.current++;
     setClinicId(nextClinicId);
     setLoading(true);
     setClinic(null);
     setStaffProfiles([]);
     setCheckoutHandoffs([]);
     setCallLogs([]);
+    setAuditEvents([]);
+    setWhatsappMessages([]);
     setActiveModal(null);
     setCallbacks([]);
     setPatients([]);
@@ -660,6 +718,7 @@ export default function useDashboard() {
     const r = await call(`/api/callbacks/${id}`, "PATCH", payload);
     if (r.ok) {
       flash("Callback ticket updated.");
+      notifyDesk();
       void refresh();
     } else {
       fail(r.json.error ?? "Could not update callback ticket.");
@@ -710,12 +769,10 @@ export default function useDashboard() {
     const sent = r.json.sentCount ?? 0;
     if (sent === 0) {
       flash("No reminders sent — nothing upcoming and un-reminded was found.");
+    } else if (r.json.dryRun) {
+      flash(`Simulated ${sent} WhatsApp reminder${sent === 1 ? "" : "s"}. No messages were sent.`);
     } else {
-      flash(
-        `Sent ${sent} WhatsApp reminder${sent === 1 ? "" : "s"}${
-          r.json.dryRun ? " (sandbox dry-run — no real message sent)" : ""
-        }.`,
-      );
+      flash(`Sent ${sent} WhatsApp reminder${sent === 1 ? "" : "s"}.`);
     }
     void refresh();
   }
@@ -986,7 +1043,8 @@ export default function useDashboard() {
     }
     if (chosenChannel === "whatsapp") {
       flash(
-        `Neutral invoice ${r.json.invoiceNumber ?? ""} sent via WhatsApp${r.json.dryRun ? " (sandbox dry-run)" : ""}.`,
+        r.json.dryRun ? "Invoice preview recorded. No WhatsApp message was sent."
+          : `Neutral invoice ${r.json.invoiceNumber ?? ""} sent via WhatsApp.`,
       );
     } else {
       if (r.json.text) {
@@ -1213,15 +1271,18 @@ export default function useDashboard() {
     return false;
   }
 
-  async function runEscalationSweep() {
-    const r = await call<{ escalatedCount: number }>(
-      "/api/cron/sla-escalations",
-      "POST",
+  async function runEscalationSweep(simulateTicketId?: string) {
+    const r = await call<{ escalatedCount: number; backupAlerts: number }>(
+      deskSlug ? "/api/sandbox/reception" : "/api/cron/sla-escalations",
+      "POST", deskSlug ? { simulateTicketId } : undefined,
     );
     if (r.ok) {
-      flash(
-        `Overdue SLA check complete: ${r.json.escalatedCount ?? 0} ticket(s) escalated.`,
-      );
+      const count = r.json.escalatedCount ?? 0;
+      const alerted = r.json.backupAlerts ?? 0;
+      flash(count === 0 ? "No new requests to escalate." :
+        `${count} request${count === 1 ? "" : "s"} escalated.` +
+        (deskSlug ? ` ${alerted} in-app backup alert${alerted === 1 ? "" : "s"}.` : ""));
+      notifyDesk();
       void refresh();
     } else {
       fail(r.json.error ?? "Could not run SLA check.");
@@ -1231,10 +1292,7 @@ export default function useDashboard() {
   const portalUrl = pmsEnabled
     ? sanitisePmsPortalUrl(clinic?.pms_portal_url)
     : null;
-  const openCallbacksCount = callbacks.filter(
-    (c) =>
-      c.status === "new" || c.status === "claimed" || c.status === "escalated",
-  ).length;
+  const openCallbacksCount = callbacks.filter((c) => !isResolved(c)).length;
   const readyCheckoutCount = checkoutHandoffs.filter(
     (h) => h.status === "ready",
   ).length;

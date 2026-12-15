@@ -398,7 +398,12 @@ export default function Sidebar({
         </button>
 
         <footer>
-          <Link href="/simulator" title="Call & WhatsApp Simulator">
+          <Link
+            href={demo && clinic ? `/simulator?clinic=${encodeURIComponent(clinic.slug)}` : "/simulator"}
+            target="_blank"
+            rel="noopener"
+            title="Call & WhatsApp Simulator (opens in a new tab)"
+          >
             <IconMessage size={15} />
             <span className="sidebar-hide">Simulator</span>
           </Link>

@@ -1,6 +1,6 @@
 # Moka Agent | Start here
 
-13 December 2026 • Founder planning draft, not approved for live healthcare data. No application built or deployed. Save a separate handover at each stage and refresh this index before stopping.
+13 December 2026 • Founder planning draft, not approved for live healthcare data. Local demo only. Use fictional data. Save a separate handover at each stage and refresh this index before stopping.
 
 Goal: a South African subscription service for private practices in Johannesburg and Cape Town. Answer overflow, missed and after-hours calls, arrange appointments and send WhatsApp follow-ups. Separately, enable authorised clinicians to review repeat requests, sign electronically and deliver prescriptions directly to pharmacies. Dental, veterinary and physiotherapy first; multi-doctor GP later.
 
@@ -17,4 +17,7 @@ Locked starting point (Gate A approved 13 Dec 2026): 4-week sandbox demo on a fi
 9. [GP pilot front-desk features & VeriClaim bridge](09-gp-pilot-features-handover.md) — complete via two Sonnet agents (Cash vs. Medical Aid scheme picker, Walk-In Queue, Batch WhatsApp Reminders, Cash/Card/SnapScan Receipts, Paperless Patient Directory + Clinician-Only Clinical Notes locking out Reception with 403, Level 1 VeriClaim Quick-Launch + 1-click Copy bridge; **210/210 tests PASS**, clean Next.js build).
 10. [WhatsApp agent](10-whatsapp-agent-handover.md) — draft pull request (agent replies on the WhatsApp webhook: safety rules first, live slot booking or callback queue per clinic, practice questions, booking-only staff notes, optional Claude model behind a guard, replies in dry-run until switched on).
 
-Resume: All 5 GP pilot front-desk features and the Level 1 VeriClaim Quick-Bridge are built and verified locally (uncommitted on disk — push to GitHub when ready). You can run `npm run dev` immediately to test `/book/soweto-family-gp`, `/dashboard`, and `/simulator` at R0. Next step is Week 3 (connect live sandbox Twilio SA + Retell + Meta WhatsApp credentials via either clinic PC + Cloudflare Tunnel or free Supabase EU, run the SA caller-ID live transfer test, and have the doctor send the Level 2 VeriClaim API enquiry to `technical@vericlaim.co.za`) while clearing Gate B before any real patient call. Keep patient details out of the repository.
+11. [ICD-10 search](11-icd10-code-search-handover.md) — existing dashboard search.
+12. [Receptionist walkthrough, tests and Retell setup](12-receptionist-handover.md) — working typed sandbox and gated web audio. Voice uses the shared diary and reception queue.
+
+Start with the two-tab walkthrough in Stage 12. The local demo requires MOKA_DEMO_MODE=true. Real patient calls, prescribing and external routing remain closed.

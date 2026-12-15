@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import { StatusBadge, TrafficDot } from "@/components/ui";
 import { IconInbox, IconMessage } from "@/components/icons";
 import type { CallbackRequestRow } from "@/lib/supabase/types";
+import { isOverdue, isResolved } from "@/lib/voice/dashboard";
 import {
   type Dashboard,
+  LANGUAGES,
   formatLocalSast,
   formatPaymentLabel,
 } from "./useDashboard";
@@ -20,9 +22,6 @@ const FILTERS: readonly (readonly [Filter, string])[] = [
   ["all", "All"],
 ];
 
-const isResolved = (cb: CallbackRequestRow) =>
-  cb.status === "confirmed_visit" || cb.status === "closed";
-
 function useNow(intervalMs = 60_000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -30,12 +29,6 @@ function useNow(intervalMs = 60_000): number {
     return () => window.clearInterval(id);
   }, [intervalMs]);
   return now;
-}
-
-function isOverdue(cb: CallbackRequestRow, now: number): boolean {
-  if (isResolved(cb)) return false;
-  if (cb.status === "escalated") return true;
-  return cb.response_due_at !== null && Date.parse(cb.response_due_at) < now;
 }
 
 function isUrgent(cb: CallbackRequestRow, now: number): boolean {
@@ -115,17 +108,22 @@ export default function InboxView({ model }: { model: Dashboard }) {
         <div className="pg-list">
         {visible.map((cb) => {
           const resolved = isResolved(cb);
-          const claim = cb.status === "new" || cb.status === "escalated";
+          const claim = cb.status === "new" ||
+            (cb.status === "escalated" && cb.assigned_to_member_id !== model.activeStaffId);
           const overdue = isOverdue(cb, now);
           const assignee = staffName(cb.assigned_to_member_id);
+          const backup = staffName(cb.backup_member_id ?? null);
+          const medication = cb.urgency_flag === "medication_staff_only";
+          const voice = cb.source === "voice_ai";
+          const language = LANGUAGES.find((l) => l.code === cb.preferred_language)?.label;
           return (
             <div key={cb.id} className="op-row" style={{ flexWrap: "wrap" }}>
               <SourceTile source={cb.source}>
                 <TrafficDot tone={resolved ? "green" : "red"} />
               </SourceTile>
-              <div className="grow">
+              <div className="grow" style={{ flexBasis: "min(310px, 100% - 52px)" }}>
                 <div className="line">
-                  <strong>{cb.caller_name ?? "Unnamed Caller"}</strong>
+                  <strong>{cb.caller_name ?? "Callback request"}</strong>
                   <code>{cb.caller_phone_e164}</code>
                   <StatusBadge
                     tone={
@@ -138,23 +136,37 @@ export default function InboxView({ model }: { model: Dashboard }) {
                   >
                     {cb.status.replaceAll("_", " ")}
                   </StatusBadge>
-                  <StatusBadge>
-                    {formatPaymentLabel(cb.payment_type, cb.medical_aid_scheme)}
-                  </StatusBadge>
-                  {overdue && <StatusBadge tone="danger">SLA Overdue</StatusBadge>}
+                  {medication && <StatusBadge tone="warning">Staff only</StatusBadge>}
+                  {cb.payment_type !== "unknown" && (
+                    <StatusBadge>{formatPaymentLabel(cb.payment_type, cb.medical_aid_scheme)}</StatusBadge>
+                  )}
+                  {overdue && <StatusBadge tone="danger">
+                    {cb.simulated_overdue ? "Overdue demo" : "SLA Overdue"}
+                  </StatusBadge>}
                   {cb.is_after_hours && <StatusBadge>After Hours</StatusBadge>}
                 </div>
                 <small>
-                  {cb.request_type.replaceAll("_", " ")} ·{" "}
-                  {cb.preferred_window ?? "Any time"} · {cb.preferred_language} ·{" "}
-                  {cb.source.replaceAll("_", " ")} · Due{" "}
-                  {formatLocalSast(cb.response_due_at)} SAST
-                  {assignee ? ` · Assigned to ${assignee}` : ""}
+                  {voice ? "Moka voice" : cb.source === "whatsapp" ? "WhatsApp" : "Reception"}
+                  {" · "}{assignee ? `Assigned to ${assignee}` : "Reception queue"}
+                  {cb.response_due_at && ` · Due ${formatLocalSast(cb.response_due_at)} SAST`}
+                  {cb.closed_at && ` · Closed ${formatLocalSast(cb.closed_at)} SAST`}
                 </small>
-                {cb.staff_note && (
-                  <small className="staff-note" title="Handoff note from the WhatsApp assistant">
+                {cb.escalated_at && (
+                  <small>
+                    {backup ? `Backup alert · ${backup}` : "No active backup · notify practice manager"}
+                    {` · ${formatLocalSast(cb.escalated_at)} SAST`}
+                  </small>
+                )}
+                {cb.staff_note ? (
+                  <small className="staff-note" title="Handoff for reception">
                     <IconMessage size={12} />
                     <span>{cb.staff_note}</span>
+                  </small>
+                ) : (
+                  <small>
+                    {cb.request_type.replaceAll("_", " ")} · {cb.preferred_window ?? "Any time"}
+                    {` · ${language ?? cb.preferred_language}`}
+                    {!resolved && " · Reception to call back"}
                   </small>
                 )}
               </div>
@@ -177,7 +189,13 @@ export default function InboxView({ model }: { model: Dashboard }) {
                     Contacted
                   </button>
                 )}
-                {!resolved && (
+                {model.mode === "demo" && voice && cb.status === "claimed" &&
+                  !cb.escalated_at && cb.response_due_at && !overdue && (
+                  <button type="button" onClick={() => void model.runEscalationSweep(cb.id)}>
+                    Simulate overdue
+                  </button>
+                )}
+                {!resolved && !medication && (
                   <button
                     type="button"
                     onClick={() =>
@@ -187,12 +205,12 @@ export default function InboxView({ model }: { model: Dashboard }) {
                     Confirmed Visit
                   </button>
                 )}
-                {!resolved && (
+                {!resolved && !voice && !medication && (
                   <button type="button" onClick={() => void sendWhatsAppFollowup(cb.id)}>
                     Neutral WhatsApp
                   </button>
                 )}
-                {pmsEnabled && (
+                {pmsEnabled && !medication && (
                   <button
                     type="button"
                     onClick={() =>

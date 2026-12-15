@@ -64,14 +64,14 @@ export default function ScheduleView({ model }: { model: Dashboard }) {
         <TrafficDot tone={toneFor(a.status)} title={statusLabel(a.status)} />
       </SourceTile>
       <span className="op-time">{formatSastTime(a.starts_at)}</span>
-      <div className="grow">
+      <div className="grow" style={{ flexBasis: "min(230px, 100% - 108px)" }}>
         <div className="line">
           <strong>{a.patient_name}</strong>
           <code>{a.patient_phone_e164}</code>
         </div>
         <small>
           {formatLocalSast(a.starts_at)} SAST · {a.service_name ?? "Visit"} ·{" "}
-          {a.source.replace("_", " ")}
+          {a.source === "voice_ai" ? "Moka voice" : a.source.replace("_", " ")}
         </small>
       </div>
       <div className="line">
@@ -89,14 +89,18 @@ export default function ScheduleView({ model }: { model: Dashboard }) {
         <StatusBadge>
           {formatPaymentLabel(a.payment_type, a.medical_aid_scheme)}
         </StatusBadge>
-        {a.reminder_sent_at ? (
+        {a.source === "voice_ai" ? (
+          <StatusBadge>Phone only</StatusBadge>
+        ) : a.reminder_sent_at && model.mode === "demo" ? (
+          <StatusBadge>Simulated reminder</StatusBadge>
+        ) : a.reminder_sent_at ? (
           <StatusBadge tone="success">Reminded</StatusBadge>
         ) : (
           a.status === "confirmed" && <StatusBadge>Reminder pending</StatusBadge>
         )}
       </div>
       <div className="actions">
-        {a.status === "confirmed" && !a.reminder_sent_at && (
+        {a.source !== "voice_ai" && a.status === "confirmed" && !a.reminder_sent_at && (
           <button
             type="button"
             disabled={busyKey === `remind-${a.id}`}
@@ -168,8 +172,8 @@ export default function ScheduleView({ model }: { model: Dashboard }) {
           <IconBell size={13} />
         </span>
         <span>
-          Text-only WhatsApp reminders (clinic name &amp; time only — no
-          WhatsApp voice notes and zero clinical details). All times SAST.
+          {model.mode === "demo" ? "Demo reminders stay in Moka. " : ""}
+          Voice bookings are excluded from WhatsApp reminders. All times SAST.
         </span>
       </p>
       {!appointments.length && (

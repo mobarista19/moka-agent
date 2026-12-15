@@ -444,7 +444,7 @@ export default function TodayView({ model }: { model: Dashboard }) {
   const emergencyReferrals = callLogs.filter(
     (c) => c.outcome === "emergency_referred" || c.emergency_triggered,
   ).length;
-  const whatsappTexts = callLogs.filter((c) => c.outcome === "whatsapp_sent").length;
+  const abandoned = callLogs.filter((c) => c.channel === "voice_ai" && c.outcome === "dropped").length;
   const recentCalls = [...callLogs]
     .sort(
       (a, b) =>
@@ -458,7 +458,9 @@ export default function TodayView({ model }: { model: Dashboard }) {
   const appointmentRow = (a: AppointmentWithService) => {
     const parts = sastParts(a.starts_at);
     const isToday = parts?.dateKey === todayKey;
-    const patient = patientFor(a.patient_id, a.patient_phone_e164);
+    // A voice booking has no verified link to a clinical file, even when a
+    // number happens to match the directory (including shared family phones).
+    const patient = a.source === "voice_ai" ? null : patientFor(a.patient_id, a.patient_phone_e164);
     return (
       <div key={`ap-${a.id}`} className="op-row" style={{ flexWrap: "wrap" }}>
         <span className="op-time">{parts?.time ?? "—"}</span>
@@ -510,7 +512,7 @@ export default function TodayView({ model }: { model: Dashboard }) {
             >
               Issue Receipt
             </button>
-            {clinician && (
+            {clinician && a.source !== "voice_ai" && (
               <button type="button" onClick={() => openScripts(patient)}>
                 Script / Cert
               </button>
@@ -791,6 +793,7 @@ export default function TodayView({ model }: { model: Dashboard }) {
             {openCallbacks.map((cb) => {
               const claim = cb.status === "new" || cb.status === "escalated";
               const assignee = staffName(cb.assigned_to_member_id);
+              const medication = cb.urgency_flag === "medication_staff_only";
               const overdue =
                 cb.status === "escalated" ||
                 (cb.response_due_at !== null && Date.parse(cb.response_due_at) < now);
@@ -804,6 +807,7 @@ export default function TodayView({ model }: { model: Dashboard }) {
                         {titleCase(cb.status)}
                       </StatusBadge>
                       {overdue && <StatusBadge tone="danger">SLA Overdue</StatusBadge>}
+                      {medication && <StatusBadge tone="warning">Staff only</StatusBadge>}
                     </div>
                     <small>
                       {cb.caller_phone_e164} · {titleCase(cb.request_type)} · Due{" "}
@@ -830,10 +834,12 @@ export default function TodayView({ model }: { model: Dashboard }) {
                       </button>
                     )}
                     <OverflowMenu>
-                      <button type="button" onClick={() => void sendWhatsAppFollowup(cb.id)}>
-                        Neutral WhatsApp
-                      </button>
-                      {pmsEnabled && (
+                      {!medication && cb.source !== "voice_ai" && (
+                        <button type="button" onClick={() => void sendWhatsAppFollowup(cb.id)}>
+                          Neutral WhatsApp
+                        </button>
+                      )}
+                      {!medication && pmsEnabled && (
                         <button
                           type="button"
                           onClick={() =>
@@ -851,12 +857,11 @@ export default function TodayView({ model }: { model: Dashboard }) {
                           {`Copy for ${pmsLabel}`}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => void updateCallback(cb.id, { status: "confirmed_visit" })}
-                      >
-                        Confirmed Visit
-                      </button>
+                      {!medication && (
+                        <button type="button" onClick={() => void updateCallback(cb.id, { status: "confirmed_visit" })}>
+                          Confirmed Visit
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void updateCallback(cb.id, { status: "closed" })}
@@ -935,8 +940,8 @@ export default function TodayView({ model }: { model: Dashboard }) {
                 <small>Emergency referrals</small>
               </div>
               <div>
-                <strong>{whatsappTexts}</strong>
-                <small>Text WhatsApps sent</small>
+                <strong>{abandoned}</strong>
+                <small>Abandoned voice calls</small>
               </div>
             </div>
             <div>
@@ -961,7 +966,8 @@ export default function TodayView({ model }: { model: Dashboard }) {
                     <div className="grow">
                       <div>{titleCase(c.channel)}</div>
                       <small>
-                        {c.outcome ? titleCase(c.outcome) : "In progress"} ·{" "}
+                        {model.mode === "demo" && c.outcome === "whatsapp_sent" ? "Simulated WhatsApp" :
+                          c.outcome ? titleCase(c.outcome) : c.ended_at ? "Ended" : "In progress"} ·{" "}
                         {(c.detected_language ?? "—").toUpperCase()} ·{" "}
                         {formatTimeSast(c.started_at ?? c.created_at)} SAST
                       </small>
