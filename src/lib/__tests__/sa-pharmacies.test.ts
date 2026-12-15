@@ -11,6 +11,8 @@ import {
   buildPharmacyDispatchPayload,
   CUSTOM_PHARMACY_OPTION_ID,
   evaluatePharmacyDispatch,
+  hasDispensaryEmail,
+  RUSTENBURG_PHARMACIES,
   type PharmacyDispatchInput,
   S5_S6_DISPATCH_BLOCK_NOTICE,
   SA_PHARMACIES,
@@ -50,6 +52,33 @@ async function auditFor(clinicId: string, eventType: string) {
 beforeEach(() => {
   process.env.MOKA_DEMO_MODE = "true";
   getDemoRepository().reset();
+});
+
+describe("Rustenburg pharmacies", () => {
+  it("lists four Dis-Chem dispensaries with emails and five Clicks stores with phone only", () => {
+    expect(RUSTENBURG_PHARMACIES).toHaveLength(9);
+    const dischem = RUSTENBURG_PHARMACIES.filter((p) => p.chain === "dischem");
+    const clicks = RUSTENBURG_PHARMACIES.filter((p) => p.chain === "clicks");
+    expect(dischem).toHaveLength(4);
+    expect(clicks).toHaveLength(5);
+    for (const pharmacy of dischem) {
+      expect(hasDispensaryEmail(pharmacy)).toBe(true);
+      expect(pharmacy.email).toMatch(/^[a-z]+dispensary@dischem\.co\.za$/);
+    }
+    for (const pharmacy of clicks) {
+      expect(hasDispensaryEmail(pharmacy)).toBe(false);
+      expect(pharmacy.email).toBe("");
+    }
+    for (const pharmacy of RUSTENBURG_PHARMACIES) {
+      expect(pharmacy.phone).toMatch(/^\+2714\d{7}$/);
+    }
+    expect(new Set(SA_PHARMACIES.map((p) => p.id)).size).toBe(SA_PHARMACIES.length);
+  });
+
+  it("finds them by searching for the city", () => {
+    const found = searchSaPharmacies("rustenburg", 20);
+    expect(found.map((p) => p.id).sort()).toEqual(RUSTENBURG_PHARMACIES.map((p) => p.id).sort());
+  });
 });
 
 describe("searchSaPharmacies", () => {

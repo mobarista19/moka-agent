@@ -9,6 +9,7 @@ import {
 } from "@/components/ui";
 import {
   CUSTOM_PHARMACY_OPTION_ID,
+  hasDispensaryEmail,
   SA_PHARMACIES,
   searchSaPharmacies,
 } from "@/lib/clinical/sa-pharmacies";
@@ -133,17 +134,25 @@ function PharmacyCard({
                       type="button"
                       className="patient w-full text-left"
                       disabled={saving}
-                      onClick={() =>
+                      onClick={() => {
+                        if (!hasDispensaryEmail(ph)) {
+                          // No published email: prefill Custom so staff type it in.
+                          setCName(ph.name);
+                          setCEmail("");
+                          setCPhone(ph.phone);
+                          setCustom(true);
+                          return;
+                        }
                         void commit({
                           name: ph.name,
                           email: ph.email,
                           phone: ph.phone,
-                        })
-                      }
+                        });
+                      }}
                     >
                       <strong>{ph.name}</strong>
                       <small>
-                        {ph.city} · {ph.email}
+                        {ph.city} · {hasDispensaryEmail(ph) ? ph.email : "Email needed"}
                       </small>
                     </button>
                   </li>
