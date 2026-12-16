@@ -15,6 +15,8 @@
 import { randomUUID } from "node:crypto";
 import { rangesOverlap } from "../booking";
 import { patientDetailsColumns } from "./patient-details";
+import { buildCheckinSeed } from "./checkin-seed";
+import { latestDocuments, planDocumentSave } from "../checkin/documents";
 import {
   buildCheckoutHandoffCard,
   withFollowUpBooking,
@@ -39,7 +41,10 @@ import type {
   ClinicalNoteRow,
   ClinicRow,
   DeliveryStatus,
-  ConsentDocumentKey,
+  CheckinAnswerRow,
+  CheckinFormRow,
+  CheckinPracticeBlockRow,
+  ClinicDocumentRow,
   GuardianRow,
   Json,
   PatientConsentRow,
@@ -60,7 +65,13 @@ import {
   type CreateCallbackInput,
   type CreateCashReceiptInput,
   type CreateClinicalNoteInput,
+  type CreateCheckinAnswersInput,
   type CreateIntakeHealthInput,
+  type CreatePracticeBlockInput,
+  type PublishCheckinFormInput,
+  type SaveCheckinFormDraftInput,
+  type SaveClinicDocumentInput,
+  type UpdatePracticeBlockInput,
   type CreatePatientConsentInput,
   type CreateStaffProfileInput,
   type CreateRoomInput,
@@ -135,6 +146,10 @@ export class DemoMemoryRepository implements MokaRepository {
   private clinicalNotes = new Map<string, ClinicalNoteRow>();
   private patientConsents = new Map<string, PatientConsentRow>();
   private intakeHealth = new Map<string, PatientIntakeHealthRow>();
+  private checkinForms = new Map<string, CheckinFormRow>();
+  private practiceBlocks = new Map<string, CheckinPracticeBlockRow>();
+  private clinicDocuments = new Map<string, ClinicDocumentRow>();
+  private checkinAnswers = new Map<string, CheckinAnswerRow>();
   private callLogs = new Map<string, CallLogRow>();
   private callbacks = new Map<string, ReceptionTicket>();
   private whatsappMessages = new Map<string, WhatsAppMessageRow>();
@@ -159,6 +174,10 @@ export class DemoMemoryRepository implements MokaRepository {
     this.clinicalNotes.clear();
     this.patientConsents.clear();
     this.intakeHealth.clear();
+    this.checkinForms.clear();
+    this.practiceBlocks.clear();
+    this.clinicDocuments.clear();
+    this.checkinAnswers.clear();
     this.callLogs.clear();
     this.callbacks.clear();
     this.whatsappMessages.clear();
@@ -801,6 +820,12 @@ export class DemoMemoryRepository implements MokaRepository {
       this.appointments.set(appt.id, appt);
     }
 
+    // Check-in forms: a published GP form and the Dentist preset.
+    const checkin = buildCheckinSeed(now.toISOString());
+    for (const f of checkin.forms) this.checkinForms.set(f.id, f);
+    for (const b of checkin.blocks) this.practiceBlocks.set(b.id, b);
+    for (const d of checkin.documents) this.clinicDocuments.set(d.id, d);
+
     // Consulting rooms: Room 1 is mid-consult, Room 2 is on a short break.
     const seedRoom = (
       id: string,
@@ -1270,7 +1295,7 @@ export class DemoMemoryRepository implements MokaRepository {
   async getLatestConsent(
     clinicId: string,
     patientId: string,
-    documentKey: ConsentDocumentKey,
+    documentKey: string,
   ): Promise<PatientConsentRow | null> {
     const rows = [...this.patientConsents.values()]
       .filter((c) => c.clinic_id === clinicId && c.patient_id === patientId && c.document_key === documentKey)
@@ -1294,6 +1319,186 @@ export class DemoMemoryRepository implements MokaRepository {
     return [...this.intakeHealth.values()]
       .filter((h) => h.clinic_id === clinicId && h.patient_id === patientId)
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  }
+
+  // ---- Check-in form builder (migration 0009) -----------------------------
+
+  async listCheckinForms(clinicId: string): Promise<CheckinFormRow[]> {
+    return [...this.checkinForms.values()]
+      .filter((f) => f.clinic_id === clinicId)
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.key.localeCompare(b.key))
+      .map((f) => ({ ...f }));
+  }
+
+  async saveCheckinFormDraft(clinicId: string, input: SaveCheckinFormDraftInput): Promise<CheckinFormRow> {
+    if (!this.clinics.has(clinicId)) throw new RepoError("Clinic not found", "404");
+    const nowIso = new Date().toISOString();
+    const existing = [...this.checkinForms.values()].find((f) => f.clinic_id === clinicId && f.key === input.key);
+    if (existing) {
+      const updated: CheckinFormRow = {
+        ...existing,
+        name: input.name?.trim() || existing.name,
+        practice_type: input.practiceType !== undefined ? input.practiceType : existing.practice_type,
+        draft_json: input.draft,
+        draft_updated_at: nowIso,
+        updated_at: nowIso,
+      };
+      this.checkinForms.set(existing.id, updated);
+      return { ...updated };
+    }
+    const name = input.name?.trim();
+    if (!name) throw new RepoError("A new form needs a name", "23514");
+    const row: CheckinFormRow = {
+      id: randomUUID(),
+      clinic_id: clinicId,
+      key: input.key,
+      name,
+      practice_type: input.practiceType ?? null,
+      published_version: 0,
+      published_json: null,
+      published_at: null,
+      draft_json: input.draft,
+      draft_updated_at: nowIso,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    this.checkinForms.set(row.id, row);
+    return { ...row };
+  }
+
+  async publishCheckinForm(clinicId: string, input: PublishCheckinFormInput): Promise<CheckinFormRow | null> {
+    const existing = [...this.checkinForms.values()].find((f) => f.clinic_id === clinicId && f.key === input.key);
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    const updated: CheckinFormRow = {
+      ...existing,
+      published_version: existing.published_version + 1,
+      published_json: input.snapshot,
+      published_at: nowIso,
+      updated_at: nowIso,
+    };
+    this.checkinForms.set(existing.id, updated);
+    return { ...updated };
+  }
+
+  async listPracticeBlocks(clinicId: string): Promise<CheckinPracticeBlockRow[]> {
+    return [...this.practiceBlocks.values()]
+      .filter((b) => b.clinic_id === clinicId)
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.title.localeCompare(b.title))
+      .map((b) => ({ ...b }));
+  }
+
+  async createPracticeBlock(clinicId: string, input: CreatePracticeBlockInput): Promise<CheckinPracticeBlockRow> {
+    if (!this.clinics.has(clinicId)) throw new RepoError("Clinic not found", "404");
+    const nowIso = new Date().toISOString();
+    const row: CheckinPracticeBlockRow = {
+      id: input.id ?? randomUUID(),
+      clinic_id: clinicId,
+      title: input.title.trim(),
+      description: input.description?.trim() || null,
+      questions: input.questions,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    this.practiceBlocks.set(row.id, row);
+    return { ...row };
+  }
+
+  async updatePracticeBlock(
+    clinicId: string,
+    blockId: string,
+    patch: UpdatePracticeBlockInput,
+  ): Promise<CheckinPracticeBlockRow | null> {
+    const existing = this.practiceBlocks.get(blockId);
+    if (!existing || existing.clinic_id !== clinicId) return null;
+    const updated: CheckinPracticeBlockRow = {
+      ...existing,
+      title: patch.title !== undefined ? patch.title.trim() : existing.title,
+      description: patch.description !== undefined ? patch.description?.trim() || null : existing.description,
+      questions: patch.questions !== undefined ? patch.questions : existing.questions,
+      updated_at: new Date().toISOString(),
+    };
+    this.practiceBlocks.set(blockId, updated);
+    return { ...updated };
+  }
+
+  async deletePracticeBlock(clinicId: string, blockId: string): Promise<boolean> {
+    const existing = this.practiceBlocks.get(blockId);
+    if (!existing || existing.clinic_id !== clinicId) return false;
+    this.practiceBlocks.delete(blockId);
+    return true;
+  }
+
+  async listClinicDocuments(clinicId: string): Promise<ClinicDocumentRow[]> {
+    return [...this.clinicDocuments.values()]
+      .filter((d) => d.clinic_id === clinicId && !d.archived_at)
+      .sort((a, b) => a.key.localeCompare(b.key) || a.version - b.version)
+      .map((d) => ({ ...d }));
+  }
+
+  async saveClinicDocument(clinicId: string, input: SaveClinicDocumentInput): Promise<ClinicDocumentRow> {
+    if (!this.clinics.has(clinicId)) throw new RepoError("Clinic not found", "404");
+    const nowIso = new Date().toISOString();
+    const mine = [...this.clinicDocuments.values()].filter((d) => d.clinic_id === clinicId && d.key === input.key);
+    const latest = latestDocuments(mine)[0] ?? null;
+    const plan = planDocumentSave(latest, input);
+    if (plan === "noop" && latest) return { ...latest };
+    if (plan === "update_flags" && latest) {
+      const updated = { ...latest, share_with_assistant: input.shareWithAssistant, updated_at: nowIso };
+      this.clinicDocuments.set(latest.id, updated);
+      return { ...updated };
+    }
+    const version = mine.reduce((max, d) => Math.max(max, d.version), 0) + 1;
+    const row: ClinicDocumentRow = {
+      id: randomUUID(),
+      clinic_id: clinicId,
+      key: input.key,
+      title: input.title,
+      body: input.body,
+      version,
+      requires_signature: input.requiresSignature,
+      share_with_assistant: input.shareWithAssistant,
+      archived_at: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    this.clinicDocuments.set(row.id, row);
+    return { ...row };
+  }
+
+  async archiveClinicDocument(clinicId: string, key: string): Promise<boolean> {
+    const nowIso = new Date().toISOString();
+    let found = false;
+    for (const d of this.clinicDocuments.values()) {
+      if (d.clinic_id === clinicId && d.key === key && !d.archived_at) {
+        this.clinicDocuments.set(d.id, { ...d, archived_at: nowIso, updated_at: nowIso });
+        found = true;
+      }
+    }
+    return found;
+  }
+
+  async createCheckinAnswers(input: CreateCheckinAnswersInput): Promise<CheckinAnswerRow> {
+    const row: CheckinAnswerRow = {
+      id: randomUUID(),
+      clinic_id: input.clinicId,
+      patient_id: input.patientId,
+      walk_in_id: input.walkInId ?? null,
+      form_key: input.formKey,
+      form_version: input.formVersion,
+      visibility: input.visibility,
+      answers: input.answers,
+      created_at: new Date().toISOString(),
+    };
+    this.checkinAnswers.set(row.id, row);
+    return { ...row };
+  }
+
+  async listCheckinAnswers(clinicId: string, patientId: string): Promise<CheckinAnswerRow[]> {
+    return [...this.checkinAnswers.values()]
+      .filter((a) => a.clinic_id === clinicId && a.patient_id === patientId)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+      .map((a) => ({ ...a }));
   }
 
   async confirmWalkInId(clinicId: string, walkInId: string): Promise<WalkInQueueRow | null> {

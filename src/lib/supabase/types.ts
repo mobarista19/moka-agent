@@ -33,7 +33,10 @@ export type PatientSexValue = "female" | "male" | "other";
 export type PreferredInvoiceChannel = "whatsapp" | "email" | "both";
 export type WalkInPriority = "standard" | "priority_child_elderly" | "urgent_triage";
 export type WalkInSource = "desk" | "self_checkin";
+/** The four built-in consent documents. A practice can add its own document keys (migration 0009). */
 export type ConsentDocumentKey = "treatment_consent" | "privacy_popia" | "account_responsibility" | "reminders_optin";
+export type PracticeType = "gp" | "therapist" | "dentist" | "physio";
+export type AnswerVisibility = "clinician" | "reception_and_clinician";
 export type WalkInStatus = "waiting" | "in_consult" | "done" | "left";
 export type RoomStatus = "busy" | "ready" | "break" | "off";
 export type ReceiptPaymentMethod = "cash" | "card" | "eft" | "snapscan";
@@ -310,7 +313,7 @@ export type PatientConsentRow = {
   id: string;
   clinic_id: string;
   patient_id: string;
-  document_key: ConsentDocumentKey;
+  document_key: string;
   document_version: string;
   signed_at: string;
   signer_name: string;
@@ -326,6 +329,61 @@ export type PatientIntakeHealthRow = {
   id: string;
   clinic_id: string;
   patient_id: string;
+  answers: Json;
+  created_at: string;
+};
+
+/** A check-in form (migration 0009). published_json is the immutable snapshot the public check-in reads. */
+export type CheckinFormRow = {
+  id: string;
+  clinic_id: string;
+  key: string;
+  name: string;
+  practice_type: PracticeType | null;
+  published_version: number;
+  published_json: Json | null;
+  published_at: string | null;
+  draft_json: Json;
+  draft_updated_at: string;
+  created_at: string;
+  updated_at: string;
+};
+
+/** A practice's own question block (migration 0009). */
+export type CheckinPracticeBlockRow = {
+  id: string;
+  clinic_id: string;
+  title: string;
+  description: string | null;
+  questions: Json;
+  created_at: string;
+  updated_at: string;
+};
+
+/** One version of a practice document (migration 0009). */
+export type ClinicDocumentRow = {
+  id: string;
+  clinic_id: string;
+  key: string;
+  title: string;
+  body: string;
+  version: number;
+  requires_signature: boolean;
+  share_with_assistant: boolean;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** Answers to practice-block questions. 'clinician' rows are clinician-only (RLS). */
+export type CheckinAnswerRow = {
+  id: string;
+  clinic_id: string;
+  patient_id: string;
+  walk_in_id: string | null;
+  form_key: string;
+  form_version: number;
+  visibility: AnswerVisibility;
   answers: Json;
   created_at: string;
 };
@@ -386,6 +444,10 @@ export type Database = {
         "clinic_id" | "patient_id" | "document_key" | "document_version" | "signer_name"
       >;
       patient_intake_health: TableDef<PatientIntakeHealthRow, "clinic_id" | "patient_id">;
+      checkin_forms: TableDef<CheckinFormRow, "clinic_id" | "key" | "name">;
+      checkin_practice_blocks: TableDef<CheckinPracticeBlockRow, "clinic_id" | "title">;
+      clinic_documents: TableDef<ClinicDocumentRow, "clinic_id" | "key" | "title" | "body">;
+      checkin_answers: TableDef<CheckinAnswerRow, "clinic_id" | "patient_id" | "form_key" | "visibility">;
       cash_receipts: TableDef<
         CashReceiptRow,
         "clinic_id" | "patient_name" | "description" | "amount_zar" | "receipt_number"

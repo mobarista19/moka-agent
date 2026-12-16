@@ -41,7 +41,7 @@ import {
 import { detectTextLanguage } from "../whatsapp-client";
 import { type AgentBrain, type BrainDecision, RulesBrain, type TimeOfDay } from "./brain";
 import { checkModelReply } from "./guard";
-import { buildPracticeFacts, type PracticeFacts } from "./practice-info";
+import { buildPracticeFacts, type PracticeFacts, type PracticePolicy } from "./practice-info";
 import { buildStaffNote, type StaffNoteKind } from "./staff-note";
 import {
   AGENT_STATE_TTL_MS,
@@ -237,7 +237,23 @@ export function matchService(text: string, services: readonly ServiceTypeRow[]):
   return hits.length === 1 ? hits[0]! : null;
 }
 
+const GENERIC_POLICY_WORDS = new Set(["policy", "notice", "terms", "document", "agreement"]);
+
+/** A shared policy whose title the patient's question names (e.g. "cancel" for "Cancellation policy"). */
+function matchingPolicy(text: string, facts: PracticeFacts): PracticePolicy | undefined {
+  const lower = text.toLowerCase();
+  return facts.policies.find((p) =>
+    p.title
+      .toLowerCase()
+      .split(/[^a-z]+/)
+      .filter((w) => w.length >= 5 && !GENERIC_POLICY_WORDS.has(w))
+      .some((w) => lower.includes(w.slice(0, 6))),
+  );
+}
+
 function defaultPracticeAnswer(text: string, facts: PracticeFacts): string {
+  const policy = matchingPolicy(text, facts);
+  if (policy) return `Here is our ${policy.title.toLowerCase()}: ${policy.text}`;
   if (/\b(price|cost|fee|fees|how much|pay|payment|medical aid|card|cash)\b/i.test(text)) {
     return facts.consultFeeZar !== null
       ? `The standard consultation fee is R${facts.consultFeeZar}. The final amount depends on the visit, and reception can confirm medical aid cover.`
@@ -406,7 +422,7 @@ export async function runAgentTurn(input: AgentTurnInput): Promise<AgentTurnResu
   const serviceSpec = service
     ? { durationMinutes: service.duration_minutes, bufferMinutes: service.buffer_minutes }
     : DEFAULT_SERVICE;
-  const facts = buildPracticeFacts(clinic, services);
+  const facts = buildPracticeFacts(clinic, services, await repo.listClinicDocuments(clinic.id));
   const offeredLabels = state.offeredSlots.map(slotLabel);
   const today = sastDateOf(now);
 

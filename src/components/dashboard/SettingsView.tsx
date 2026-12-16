@@ -19,6 +19,7 @@ import {
 } from "@/components/icons";
 import { initials } from "./PageBits";
 import RoomsSettings from "./RoomsSettings";
+import FormBuilder from "./formbuilder/FormBuilder";
 import {
   DEFAULT_PMS_CLIPBOARD_TEMPLATE,
   SA_PMS_PRESETS,
@@ -96,6 +97,8 @@ export default function SettingsView({ model }: { model: Dashboard }) {
   const [sTitle, setSTitle] = useState("");
   const [sHpcsa, setSHpcsa] = useState("");
   const [sBhf, setSBhf] = useState("");
+  // Settings > Check-in forms: the editor replaces the settings page until the owner goes back.
+  const [editingForms, setEditingForms] = useState(false);
 
   const canManage = canManageTeam(role);
   const preset = SA_PMS_PRESETS[pmsPreset];
@@ -129,6 +132,14 @@ export default function SettingsView({ model }: { model: Dashboard }) {
     setBusyStaffId(id);
     await toggleStaffMember(id, isActive);
     setBusyStaffId(null);
+  }
+
+  if (editingForms && canManage) {
+    return (
+      <div className="settings pg pg-settings">
+        <FormBuilder model={model} onClose={() => setEditingForms(false)} />
+      </div>
+    );
   }
 
   return (
@@ -359,6 +370,18 @@ export default function SettingsView({ model }: { model: Dashboard }) {
               <a className="btn-outline size-default focus-ring" href={`/checkin/${clinic.slug}/poster`} target="_blank" rel="noreferrer">
                 Open poster
               </a>
+            </SettingsRow>
+            <SettingsRow
+              label="Check-in forms"
+              hint="Choose your practice type, change the questions and documents patients see, then publish."
+            >
+              {canManage ? (
+                <Button variant="outline" onClick={() => setEditingForms(true)}>
+                  Open the form editor
+                </Button>
+              ) : (
+                <span>Owner or admin only</span>
+              )}
             </SettingsRow>
           </SettingsGroup>
         </SettingsSection>

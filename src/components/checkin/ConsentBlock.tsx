@@ -1,36 +1,43 @@
 "use client";
 import { useState } from "react";
-import { CONSENT_DOCUMENTS } from "@/lib/checkin/content";
-import type { ConsentDocumentKey } from "@/lib/supabase/types";
+import type { PublishedDocument } from "@/lib/checkin/form";
 
-/** One consent line: a checkbox plus a "Read" expander with the (placeholder) document text. */
+/**
+ * One document on the sign step: a checkbox plus a "Read" expander. A document
+ * the practice does not need signed (`requiresSignature` false) is read-only.
+ */
 export default function ConsentBlock({
-  docKey,
+  doc,
+  required,
   checked,
   onChange,
 }: {
-  docKey: ConsentDocumentKey;
+  doc: Pick<PublishedDocument, "key" | "title" | "body" | "requiresSignature">;
+  required: boolean;
   checked: boolean;
   onChange: (v: boolean) => void;
 }) {
-  const doc = CONSENT_DOCUMENTS.find((d) => d.key === docKey)!;
   const [open, setOpen] = useState(false);
   return (
     <div className="ci-consent">
-      <label>
-        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-        <span>
-          {doc.title}
-          {!doc.required && <small> (optional)</small>}
-        </span>
-      </label>
+      {doc.requiresSignature ? (
+        <label>
+          <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+          <span>
+            {doc.title}
+            {!required && <small> (optional)</small>}
+          </span>
+        </label>
+      ) : (
+        <span className="ci-consent-title">{doc.title}</span>
+      )}
       <button type="button" className="ci-link" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? "Hide" : "Read"}
       </button>
       {open && (
         <div className="ci-read" role="region" aria-label={doc.title}>
           {doc.body.split("\n\n").map((para, i) => (
-            <p key={i} className={i === 0 ? "ci-placeholder" : undefined}>
+            <p key={i} className={para.startsWith("PLACEHOLDER") ? "ci-placeholder" : undefined}>
               {para}
             </p>
           ))}

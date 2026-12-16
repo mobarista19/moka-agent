@@ -19,14 +19,20 @@ import { RepoError } from "../repo/types";
 import { classifyMessage } from "../safety";
 import type { ClinicRow, PatientRow, WalkInPriority } from "../supabase/types";
 import { validatePatientDetailsPatch } from "../identity/patient-details";
-import { consentDocument, PRIVACY_CONSENT_MAX_AGE_MONTHS } from "./content";
+import { PRIVACY_CONSENT_MAX_AGE_MONTHS } from "./content";
+import { defaultPublishedForm, documentOf, mokaEnabled, practiceSteps, type PublishedForm } from "./form";
+import { splitAnswersByVisibility } from "./questions";
 import { maskAddress, maskEmail, maskMedicalAid, maskPhone } from "./mask";
 import {
+  agreedDocuments,
   normaliseLookupId,
-  validateConsentsAndSignature,
+  validateDocumentsAndSignature,
   validateHealth,
   validatePayment,
+  validatePracticeAnswers,
+  validSignature as validSignatureOrNull,
   type ValidCheckIn,
+  type ValidPracticeAnswers,
 } from "./validate";
 
 export const GENERIC_LOOKUP_ERROR = "We couldn't find you with those details. Check them and try again, or ask at the desk.";
@@ -49,6 +55,11 @@ export interface ReturningSummary {
   isMinor: boolean;
   consentExpired: boolean;
   rows: Array<{ key: "phone" | "email" | "address" | "payment"; label: string; masked: string | null }>;
+  /**
+   * Only present when one of the practice's "every visit" questions has a rule that needs it
+   * (payment is medical aid, or the patient's sex), so the page can show the same questions the server will ask.
+   */
+  ruleContext?: { paymentType: "cash" | "medical_aid" | null; sex: string | null };
 }
 
 // ---- Returning-patient verification ------------------------------------------
@@ -91,10 +102,22 @@ export async function summariseForReturning(
   repo: MokaRepository,
   clinicId: string,
   patient: PatientRow,
+  form: PublishedForm = defaultPublishedForm(),
   now: Date = new Date(),
 ): Promise<ReturningSummary> {
   const age = patient.date_of_birth ? ageFromDateOfBirth(patient.date_of_birth, now) : null;
+  const needsRuleContext = practiceSteps(form).some((s) =>
+    s.block.questions.some((q) => q.showIf?.kind === "sex" || q.showIf?.kind === "payment_medical_aid"),
+  );
   return {
+    ...(needsRuleContext
+      ? {
+          ruleContext: {
+            paymentType: patient.payment_type === "medical_aid" ? ("medical_aid" as const) : patient.payment_type === "cash" ? ("cash" as const) : null,
+            sex: patient.sex ?? null,
+          },
+        }
+      : {}),
     firstName: patient.preferred_name?.trim() || (patient.full_name.split(/\s+/)[0] ?? ""),
     isMinor: age !== null && age < 18,
     consentExpired: await privacyConsentExpired(repo, clinicId, patient.id, now),
@@ -102,7 +125,9 @@ export async function summariseForReturning(
       { key: "phone", label: "Cellphone", masked: maskPhone(patient.phone_e164) },
       { key: "email", label: "Email", masked: maskEmail(patient.email) },
       { key: "address", label: "Address", masked: maskAddress(patient.address_line, patient.city) },
-      { key: "payment", label: "How you pay", masked: paymentLabel(patient) },
+      ...(mokaEnabled(form, "medical_aid")
+        ? [{ key: "payment" as const, label: "How you pay", masked: paymentLabel(patient) }]
+        : []),
     ],
   };
 }
@@ -131,6 +156,10 @@ async function joinQueue(
     isMinor: boolean;
     hasHealth: boolean;
     matched: boolean;
+    formVersion: number;
+    hasPracticeAnswers: boolean;
+    /** Runs once, when this check-in put the patient on the queue (not on a double tap). */
+    afterEntry?: (walkInId: string) => Promise<void>;
   },
 ): Promise<CheckInResult> {
   const waiting = (await repo.listWalkIns(clinic.id)).filter((w) => w.status === "waiting");
@@ -148,6 +177,7 @@ async function joinQueue(
       source: "self_checkin",
     });
     waiting.push(entry);
+    if (input.afterEntry) await input.afterEntry(entry.id);
     // Zero-PII: booleans and enums only.
     await repo.recordAuditEvent({
       clinicId: clinic.id,
@@ -160,6 +190,8 @@ async function joinQueue(
         existing_patient: input.matched,
         urgent: input.urgent,
         has_intake: input.hasHealth,
+        form_version: input.formVersion,
+        has_practice_answers: input.hasPracticeAnswers,
         desk_follow_up: input.deskFollowUp,
         copy_requested: Boolean(input.email),
       },
@@ -210,6 +242,31 @@ function fillBlanks(patch: UpdatePatientDetailsInput, existing: PatientRow): Upd
   return out as UpdatePatientDetailsInput;
 }
 
+/** Stores the answers to the practice's own questions, split by who may read them. Never audited. */
+async function storePracticeAnswers(
+  repo: MokaRepository,
+  clinicId: string,
+  patientId: string,
+  walkInId: string,
+  form: { key: string; version: number },
+  practice: ValidPracticeAnswers,
+): Promise<void> {
+  const byVisibility = splitAnswersByVisibility(practice.answers);
+  for (const visibility of ["clinician", "reception_and_clinician"] as const) {
+    const answers = byVisibility[visibility];
+    if (!answers || Object.keys(answers).length === 0) continue;
+    await repo.createCheckinAnswers({
+      clinicId,
+      patientId,
+      walkInId,
+      formKey: form.key,
+      formVersion: form.version,
+      visibility,
+      answers,
+    });
+  }
+}
+
 export async function submitFirstVisit(
   repo: MokaRepository,
   clinic: ClinicRow,
@@ -241,6 +298,8 @@ export async function submitFirstVisit(
       isMinor: v.isMinor,
       hasHealth: false,
       matched: false,
+      formVersion: v.formVersion,
+      hasPracticeAnswers: false,
     });
 
   // The patients table allows one patient per cellphone, so a child on a parent's
@@ -281,14 +340,12 @@ export async function submitFirstVisit(
     });
   }
 
-  const consentKeys = ["treatment_consent", "privacy_popia", "account_responsibility"] as const;
-  const toSign = v.consents.reminders ? [...consentKeys, "reminders_optin" as const] : consentKeys;
-  for (const key of toSign) {
+  for (const doc of v.signedDocuments) {
     await repo.createPatientConsent({
       clinicId: clinic.id,
       patientId: patient.id,
-      documentKey: key,
-      documentVersion: consentDocument(key).version,
+      documentKey: doc.key,
+      documentVersion: doc.version,
       signerName: v.signerName,
       signerRelationship: v.signerRelationship,
       signatureData: v.signature,
@@ -311,6 +368,10 @@ export async function submitFirstVisit(
     isMinor: v.isMinor,
     hasHealth: Boolean(v.health),
     matched: Boolean(existing),
+    formVersion: v.formVersion,
+    hasPracticeAnswers: v.practice.answers.length > 0,
+    afterEntry: (walkInId) =>
+      storePracticeAnswers(repo, clinic.id, patient.id, walkInId, { key: v.formKey, version: v.formVersion }, v.practice),
   });
 }
 
@@ -325,6 +386,7 @@ export async function submitReturning(
   clinic: ClinicRow,
   patient: PatientRow,
   body: Record<string, unknown>,
+  form: PublishedForm = defaultPublishedForm(),
   now: Date = new Date(),
 ): Promise<ReturningResult> {
   const bad = (field: string, error: string): ReturningResult => ({ ok: false, status: 400, field, error });
@@ -347,7 +409,7 @@ export async function submitReturning(
     if (!r.ok) return bad(r.field, r.error);
     patch = r.patch;
   }
-  if (updates.payment !== undefined) {
+  if (updates.payment !== undefined && mokaEnabled(form, "medical_aid")) {
     const pay = validatePayment(updates.payment);
     if (!pay.ok) return bad(pay.field, pay.error);
     patch = { ...patch, ...pay.patch };
@@ -358,10 +420,12 @@ export async function submitReturning(
   let signature: string | null = null;
   let signerName = patient.full_name;
   let signerRelationship = "self";
+  let privacyVersion = documentOf(form, "privacy_popia")?.version ?? "";
   if (expired) {
-    const signed = validateConsentsAndSignature(body, { treatment: false, privacy: true, account: false });
+    const signed = validateDocumentsAndSignature(body, form, ["privacy_popia"]);
     if (!signed.ok) return bad(signed.field, signed.error);
     signature = signed.signature;
+    privacyVersion = signed.signed[0]?.version ?? privacyVersion;
     if (isMinor) {
       const name = typeof body.signerName === "string" ? body.signerName.trim().slice(0, 120) : "";
       if (name.length < 2) return bad("signerName", "Enter the name of the parent or guardian signing.");
@@ -370,7 +434,29 @@ export async function submitReturning(
     }
   }
 
-  const { health, reason } = validateHealth(updates.health, patient.sex, age, body.reason);
+  const withHealth = mokaEnabled(form, "health");
+  const { health, reason } = withHealth
+    ? validateHealth(updates.health, patient.sex, age, body.reason)
+    : { health: null, reason: typeof body.reason === "string" && body.reason.trim() ? body.reason.trim().slice(0, 300) : null };
+
+  // The practice's "every visit" questions.
+  const practice = validatePracticeAnswers(form, body.blocks, {
+    isMinor,
+    paymentType: patient.payment_type === "medical_aid" ? "medical_aid" : patient.payment_type === "cash" ? "cash" : null,
+    sex: patient.sex ?? null,
+  });
+  if (!practice.ok) return bad(practice.field, practice.error);
+  const agreed = agreedDocuments(form, practice.value, []);
+  if (Object.keys(practice.value.patientPatch).length) patch = { ...patch, ...practice.value.patientPatch };
+  // Agreeing to a document needs a signature: the re-signed privacy one, or one drawn for this.
+  const agreeSignature = agreed.length > 0 ? (signature ?? validSignatureOrNull(body.signature)) : null;
+  if (agreed.length > 0 && !agreeSignature) return bad("signature", "Please sign with your finger in the box.");
+  if (agreed.length > 0 && isMinor && signerRelationship === "self") {
+    const name = typeof body.signerName === "string" ? body.signerName.trim().slice(0, 120) : "";
+    if (name.length < 2) return bad("signerName", "Enter the name of the parent or guardian signing.");
+    signerName = name;
+    signerRelationship = "guardian";
+  }
 
   let current = patient;
   if (Object.keys(patch).length) {
@@ -388,12 +474,28 @@ export async function submitReturning(
       clinicId: clinic.id,
       patientId: patient.id,
       documentKey: "privacy_popia",
-      documentVersion: consentDocument("privacy_popia").version,
+      documentVersion: privacyVersion,
       signerName,
       signerRelationship,
       signatureData: signature,
       source: "self_checkin",
     });
+  }
+  // Documents agreed to in "every visit" questions share the patient's signature when they signed one;
+  // otherwise the agreement needs a signature of its own.
+  if (agreed.length > 0) {
+    for (const doc of agreed) {
+      await repo.createPatientConsent({
+        clinicId: clinic.id,
+        patientId: patient.id,
+        documentKey: doc.key,
+        documentVersion: doc.version,
+        signerName,
+        signerRelationship,
+        signatureData: agreeSignature,
+        source: "self_checkin",
+      });
+    }
   }
   if (health) await repo.createIntakeHealth({ clinicId: clinic.id, patientId: patient.id, answers: health });
 
@@ -411,6 +513,10 @@ export async function submitReturning(
     isMinor,
     hasHealth: Boolean(health),
     matched: true,
+    formVersion: form.version,
+    hasPracticeAnswers: practice.value.answers.length > 0,
+    afterEntry: (walkInId) =>
+      storePracticeAnswers(repo, clinic.id, patient.id, walkInId, { key: form.key, version: form.version }, practice.value),
   });
   return { ok: true, result };
 }

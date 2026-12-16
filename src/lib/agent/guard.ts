@@ -28,6 +28,10 @@ function allowedTimes(facts: PracticeFacts): Set<string> {
   for (const line of facts.hoursLines) {
     for (const m of line.matchAll(TIME_RE)) allowed.add(`${m[1]!.padStart(2, "0")}:${m[2]}`);
   }
+  // Times the practice wrote in its own shared policies may be repeated.
+  for (const policy of facts.policies) {
+    for (const m of policy.text.matchAll(TIME_RE)) allowed.add(`${m[1]!.padStart(2, "0")}:${m[2]}`);
+  }
   return allowed;
 }
 
