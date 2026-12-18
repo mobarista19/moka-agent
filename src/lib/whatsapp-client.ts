@@ -12,13 +12,20 @@ import { randomUUID } from "node:crypto";
 import { classifyMessage, detectHumanRequest } from "./safety";
 import type { ClinicRow } from "./supabase/types";
 
-export type ApprovedTemplateName =
-  | "missed_call_followup_neutral"
-  | "appointment_confirmed_neutral"
-  | "appointment_reminder_neutral"
-  | "callback_queued_neutral"
-  | "staff_followup_neutral"
-  | "invoice_statement_neutral";
+/**
+ * Templates Moka sends. Their wording lives in scripts/whatsapp-templates.mjs,
+ * which `npm run whatsapp:connect -- --create-templates` submits to Meta.
+ */
+export const APPROVED_TEMPLATE_NAMES = [
+  "missed_call_followup_neutral",
+  "appointment_confirmed_neutral",
+  "appointment_reminder_neutral",
+  "callback_queued_neutral",
+  "staff_followup_neutral",
+  "invoice_statement_neutral",
+] as const;
+
+export type ApprovedTemplateName = (typeof APPROVED_TEMPLATE_NAMES)[number];
 
 export interface SendTemplateInput {
   clinic: ClinicRow;
@@ -33,7 +40,11 @@ export interface SendTemplateResult {
   dryRun: boolean;
 }
 
-const GRAPH_VERSION = "v21.0";
+/** Graph API version; override with WHATSAPP_GRAPH_VERSION (e.g. "v24.0"). */
+export function graphVersion(): string {
+  const v = process.env.WHATSAPP_GRAPH_VERSION?.trim();
+  return v && /^v\d+\.\d+$/.test(v) ? v : "v23.0";
+}
 
 /**
  * Sends a neutral Meta Cloud API utility template (or performs a sandbox dry-run
@@ -56,7 +67,7 @@ export async function sendNeutralWhatsAppTemplate(
 
   const toDigits = input.toPhoneE164.replace(/[^\d]/g, "");
   try {
-    const res = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`, {
+    const res = await fetch(`https://graph.facebook.com/${graphVersion()}/${phoneNumberId}/messages`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -132,7 +143,7 @@ export async function sendWhatsAppSessionText(input: SendSessionTextInput): Prom
   const token = process.env.WHATSAPP_ACCESS_TOKEN!;
   const phoneNumberId = input.clinic.whatsapp_phone_number_id!;
   try {
-    const res = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`, {
+    const res = await fetch(`https://graph.facebook.com/${graphVersion()}/${phoneNumberId}/messages`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -159,7 +170,7 @@ export async function sendWhatsAppSessionText(input: SendSessionTextInput): Prom
 export async function markReadWithTyping(clinic: ClinicRow, inboundMessageId: string): Promise<void> {
   if (!agentRepliesLive(clinic)) return;
   try {
-    await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${clinic.whatsapp_phone_number_id}/messages`, {
+    await fetch(`https://graph.facebook.com/${graphVersion()}/${clinic.whatsapp_phone_number_id}/messages`, {
       method: "POST",
       headers: { Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`, "Content-Type": "application/json" },
       body: JSON.stringify({

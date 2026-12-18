@@ -402,6 +402,36 @@ describe("Meta WhatsApp webhook (/api/webhooks/whatsapp)", () => {
     expect(cb?.staff_note).toContain("Prefers: Fri");
     expect(cb?.staff_note).not.toContain("knee");
   });
+
+  it("does not reply to a message with no phone number, but records it", async () => {
+    const raw = JSON.stringify({
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                metadata: { phone_number_id: "wa_sandbox_soweto_gp" },
+                messages: [{ id: "wamid.no_phone_001", type: "text", text: { body: "Hello" } }],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const res = await whatsappPost(
+      new NextRequest("http://localhost:3000/api/webhooks/whatsapp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-hub-signature-256": computeWhatsAppSignature(TEST_WA_SECRET, raw),
+        },
+        body: raw,
+      }),
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { processed: Array<{ kind: string; replyText: string }> };
+    expect(json.processed).toEqual([expect.objectContaining({ kind: "no_phone_number", replyText: "" })]);
+  });
 });
 
 describe("Staff dashboard isolation, settings loop-guard & SLA escalation cron", () => {

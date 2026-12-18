@@ -136,7 +136,27 @@ export async function POST(request: NextRequest) {
         const contactName = value.contacts?.[0]?.profile?.name ?? null;
 
         for (const msg of value.messages ?? []) {
-          if (!msg.id || !msg.from) continue;
+          if (!msg.id) continue;
+          if (!msg.from) {
+            // No phone number visible (e.g. a user known to the business only
+            // by a business-scoped user ID). We cannot reply or call back yet,
+            // so leave a trace for staff instead of dropping it silently.
+            await repo.recordAuditEvent({
+              clinicId: clinic.id,
+              eventType: "whatsapp.inbound.no_phone_number",
+              entityType: "whatsapp_message",
+              entityId: null,
+              metadata: { message_type: msg.type ?? "unknown" },
+            });
+            processed.push({
+              metaMessageId: msg.id,
+              duplicate: false,
+              kind: "no_phone_number",
+              language: "en",
+              replyText: "",
+            });
+            continue;
+          }
           const peerPhone = normalisePhoneE164(msg.from);
           const bodyText = (msg.type === undefined || msg.type === "text" ? msg.text?.body : "") ?? "";
           const lang = detectTextLanguage(bodyText);

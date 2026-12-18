@@ -9,7 +9,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "whatsapp:connect": "node scripts/whatsapp-connect.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.20.0",
